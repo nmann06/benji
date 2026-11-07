@@ -281,6 +281,15 @@ devices from seeing each other, so hyde can't reach them directly (about a secon
 
 `.venv/bin/python -m jarvis.tools.kasa` lists the switches it can see.
 
+### Instagram DMs
+
+Every Instagram DM someone sends you is posted in #jarvis with the sender and the whole
+message (`[photo]`, `[reel]` and so on for media), so you don't need the app. A local Matrix
+server and the mautrix-instagram bridge (both user services, 127.0.0.1 only) hold one
+web-style connection to Instagram, logged in with your instagram.com cookies; Jarvis only reads.
+Setup, logging in again when the cookies expire, spotting a Meta block, and turning it off:
+[docs/instagram.md](docs/instagram.md).
+
 ### Discord setup
 
 1. discord.com/developers/applications -> New Application -> Bot -> Reset Token; put it in `.env`
@@ -400,6 +409,16 @@ and `jarvis-grey` is both: grey and compact. `/rename` renames the conversation 
 tab's title with it. Outside `/manager`, Jarvis turns project manager mode on by itself when a
 task would clearly go faster split among threads (`/manager auto off` stops that, `/manager
 auto on` brings it back).
+
+`/budget 20%` gives a task a share of the 5-hour plan window (`/budget 20% <task>` sends the task
+with it): the window's turns and every `/manager` thread's count together, and once they reach it
+Jarvis and every thread stop, queued prompts come back out, and nothing carries on by itself
+(`/keepitgoin` included) until you send something. The task runs from the first turn after it's
+set until Jarvis and every thread have finished; `/budget` shows how much is used and `/budget
+off` clears it, and the footer shows it while it runs. Claude Code's plan % is account-wide, so
+the task's share is counted from its own tokens priced at API rates, at about $0.21 of them per
+1% of the 5-hour window (what hyde spent in the windows it used up by itself), refined after each
+budgeted task from how far the plan % moved against what hyde's Claude Codes spent meanwhile.
 
 It lives in its own repo, [jarvis-wrapper](https://github.com/nmann06/jarvis-wrapper), cloned
 to `~/jarvis-wrapper` on hyde (its README has the setup and tests).
