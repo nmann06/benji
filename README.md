@@ -420,6 +420,20 @@ the task's share is counted from its own tokens priced at API rates, at about $0
 1% of the 5-hour window (what hyde spent in the windows it used up by itself), refined after each
 budgeted task from how far the plan % moved against what hyde's Claude Codes spent meanwhile.
 
+`/stop-at` stops Jarvis when the plan itself (every window and claude.ai together) reaches a
+share of a window: 95% of the 5-hour one and 100% of the weekly one unless changed (`/stop-at 5h
+90`, `/stop-at week off`, `/stop-at 5h default`; saved for new windows). `/stop-at once 100` is for
+the current 5-hour window only, and the usual one is back once it resets, so overnight with
+`/keepitgoin` on it uses all of the first window, then 95% of each after it. At a threshold
+Jarvis and every working thread stop (queued prompts come back out), and with `/keepitgoin` on
+they carry on by themselves when that window resets; without it, they wait for you. Between the
+plan's readings (once a minute) the 5-hour % is estimated from this window's own spend, at
+`/budget`'s rate, so it stops close to the threshold. Anything you send yourself while past a
+threshold goes ahead, and that threshold waits until its window resets. `/stop-at` shows what's
+set; the footer shows a one-time stop while it's armed and a stop while it waits. A `/budget`
+can run alongside: whichever is reached first stops things, and a budget stop still keeps
+anything from carrying on by itself.
+
 It lives in its own repo, [jarvis-wrapper](https://github.com/nmann06/jarvis-wrapper), cloned
 to `~/jarvis-wrapper` on hyde (its README has the setup and tests).
 

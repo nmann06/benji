@@ -1,0 +1,13 @@
+[Unit]
+Description=Continuwuity: local Matrix homeserver for the Instagram bridge (127.0.0.1:8008 only)
+# docs/instagram.md. Config (with the registration token, mode 600):
+# ~/.config/continuwuity/continuwuity.toml; database: ~/.local/share/continuwuity.
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/continuwuity --config %h/.config/continuwuity/continuwuity.toml
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
