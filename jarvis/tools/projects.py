@@ -8,10 +8,11 @@ from jarvis.tools import tool
 from jarvis.tools.clock import TZ
 
 
-@tool("Start a project: hand a longer job (schoolwork such as a prelab, lab report or "
-      "assignment, research on people or companies, a long discussion, anything needing many "
-      "steps or web searches) to Claude Code on the owner's Claude plan, which works on it for "
-      "minutes and can read OnQ and save files to OneDrive. When the owner says \"new project\" "
+@tool("Start a project: hand a longer job to Claude Code on the owner's Claude plan, which "
+      "works on it for minutes, talks it through aloud with them, and can read OnQ and save "
+      "files to OneDrive. Only when the owner asks for a project (\"new project\", \"start a "
+      "project ...\"); a job asked for without saying project (\"do my prelab\") is "
+      "offer_local_task's. When the owner says \"new project\" "
       "without saying what it is, ask what they're working on. Then make a OneDrive folder for "
       "it inside the matching course or subject folder (find that folder with onedrive_list or "
       "onedrive_search; skip this if OneDrive isn't set up), say what you're making while you "

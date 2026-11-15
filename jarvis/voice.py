@@ -18,7 +18,8 @@ import numpy as np
 import psutil
 import sounddevice as sd
 
-from jarvis import (alarms, audio, config, events, extras, latency, learn, llm, notify, project,
+from jarvis import (alarms, audio, config, events, extras, latency, learn, llm, local_task,
+                    notify, project,
                     routines, stt, tools, tts)
 from jarvis.tools import dnd, kasa, spotify
 from jarvis.tools.clock import TZ
@@ -48,15 +49,17 @@ def play(samples, rate=48000):
 _alert_until = 0.0  # perf_counter time until which a wake is Jarvis hearing its own alert
 
 
-def say(text):
-    """Speak an alert (timer, Claude Code finished) from another thread."""
+def say(text, answer=False):
+    """Speak an alert (timer, Claude Code finished) from another thread. answer: it's a reply to
+    something the owner asked (the terminal's `jarvis -a`), so do not disturb doesn't hold it
+    back."""
     global _alert_until
-    if dnd.active():
+    if dnd.active() and not answer:
         _post_quietly(text)
         return
     with _speaker:
         _alert_until = float("inf")
-        spotify.duck(True)
+        spotify.duck(True, remote=False)  # music on the owner's phone or laptop plays on
         try:
             return tts.speak(text)
         finally:
@@ -218,14 +221,19 @@ def is_cancel(text, answering=False):
 # (jarvis.panel.reports), says "Noted." and ends the conversation. Like never mind, the whole
 # utterance must match, so "that's wrong, it's Tuesday" still goes to Claude.
 _REPORT_START = r"(?:(?:report|log|record|note)(?: a| an| the| that)? )?"
+# Whisper often mishears "false wake" ("Ghostwake", "Felswake", "False wave") and "missed wake"
+# ("Mr. Wake"); those are matched too, since only the whole utterance counts.
 _REPORTS = {
     "false_wake": r"false (?:wake|wake up|wakeup|wake word|start|trigger|positive|alarm)|"
+                  r"(?:false|falls|fals|fells|fels|fault|faults|ghost|frost) ?"
+                  r"(?:wake|wakes|wave|waves|wink|wade|weight|awake)|"
                   r"(?:i|we) (?:didn t|did not|never) say (?:hey )?jarvis|"
                   r"(?:nobody|no one) said (?:hey )?jarvis|"
                   r"(?:i|we) (?:didn t|did not) (?:call|wake|want) you|"
                   r"nobody (?:called|woke) you|"
                   r"you woke (?:up )?(?:by yourself|on your own|for no reason)",
-    "missed_wake": r"missed (?:wake|wake up|wake word)|you missed (?:my|the) (?:wake|wake word|"
+    "missed_wake": r"missed (?:wake|wake up|wake word)|(?:mist|miss|mr|mister) ?(?:wake|wave)|"
+                   r"you missed (?:my|the) (?:wake|wake word|"
                    r"hey jarvis)|you didn t (?:wake|wake up|hear me) the first time|"
                    r"i had to (?:say it|call you) twice",
     "misheard": r"(?:you )?mis ?heard(?: me| that| it)?|mis ?hearing|you heard (?:me|that) wrong|"
@@ -339,6 +347,21 @@ _vosk = None
 ECHO_CHECK_PAD = 0.1
 # Any of these in Whisper's words means the owner did say stop (not "it" from "stop it").
 _STOP_WORDS = {"stop", "cancel", "quiet", "enough", "forget", "nevermind"}
+# The words that make a stop phrase one ("stop" in "stop it", not "it"). Jarvis saying one,
+# or a longer word starting with it, is echo: "Cancelled your alarm." came out as "cancel"
+# and Whisper heard "Cancel"; "Stopped, sir." as "stop".
+_STOP_KEYS = _STOP_WORDS | {"never", "mind"}
+# Jarvis's words that its echo turned into a stop word: "so start the" came out as "stop"
+# (Whisper heard "stop them"), "standing", "is tough" and "it stays" as "stop", "overcast" and
+# "two cards" as "cancel". While Jarvis says one, Whisper hearing the stop word isn't enough:
+# it must be loud too (said over "starts at four", a quiet "stop" may need saying again).
+_SOUNDS_LIKE_STOP = re.compile(r"start\w*|stand\w*|stay\w*|stuff|\w*tough|overcast|forecast|"
+                               r"cards?|council\w*|counsel\w*")
+# Loud enough to be the owner, not echo: the loudest 50 ms of the stop phrase (RMS, 16-bit).
+# Echo of Jarvis's voice that wasn't its own words peaked at 2600 in the saved clips; the
+# owner's stops Whisper couldn't make out ("Okay, stop", "Hey Jarvis... stop") at 4600 and
+# up. Louder echo (5200 once, mid-reply) came with Whisper hearing Jarvis's own words.
+LOUD_STOP = 3500
 
 
 def _stop_recognizer(phrases=None):
@@ -393,17 +416,45 @@ def _numbers(text):
     return re.findall(r"\d+(?:[.:,]\d+)*", text)
 
 
-def _is_echo(clip, reply):
-    """Whether a stop Vosk heard (clip, just the stop phrase) was really Jarvis's own voice
-    getting past the canceller (Vosk heard "but it stays" as "stop"). Whisper hears words far
-    better: if it hears no stop word there, but mostly words from reply, it was echo."""
+def _own_stop(phrase, saying):
+    """Whether Jarvis is saying the stop word of phrase itself (saying: what it's saying now),
+    as the word or the start of a longer one ("cancel" in "Cancelled")."""
+    said = _word_list(saying)
+    return any(s.startswith(w) for w in phrase.split() if w in _STOP_KEYS for s in said)
+
+
+def _loudness(clip):
+    """The RMS of the loudest 50 ms of clip (16-bit samples)."""
+    n = audio.SAMPLE_RATE // 20
+    frames = clip[:len(clip) // n * n].astype(np.float64).reshape(-1, n)
+    return float(np.sqrt((frames ** 2).mean(axis=1)).max()) if len(frames) else 0.0
+
+
+def _is_echo(clip, reply, phrase="stop", loudness=0.0, sounds_like=False):
+    """Whether a stop Vosk heard (clip, just the stop phrase) wasn't the owner but Jarvis's own
+    voice getting past the canceller, or the room. Whisper hears words far better: it must
+    hear a stop word there, or the stop must be louder than echo gets (loudness, LOUD_STOP)
+    and not mostly words from reply. sounds_like: Jarvis is saying a word whose echo sounds
+    like a stop word, so even Whisper's stop word needs it loud."""
     text = stt.transcribe(clip.astype(np.float32) / 32768)
     events.whisper_heard(text)
     words = _word_list(text)
+    loud = loudness >= LOUD_STOP
     if _STOP_WORDS & set(words):
+        if sounds_like and not loud:
+            log.info("heard a stop, Whisper too (%r), but I was saying something like it and it "
+                     "was quiet (%.0f): ignored", text, loudness)
+            return True
         return False
-    if "jarvis" in words and "jarvis" not in _word_list(reply):
-        return False  # the owner's "Jarvis, stop": Jarvis doesn't say its own name
+    # The owner's "Jarvis, stop": Jarvis doesn't say its own name. Whisper (with "Jarvis" as a
+    # hotword) also makes it up out of echo, so Vosk must have heard it too, or it's loud.
+    if ("jarvis" in words and "jarvis" not in _word_list(reply)
+            and ("jarvis" in phrase.split() or loud)):
+        return False
+    if not loud:
+        log.info("heard a stop, but Whisper heard %r and it was quiet (%.0f): ignored", text,
+                 loudness)
+        return True
     reply_words = set(_word_list(reply))
     echoed = [w for w in words if w in reply_words]
     # Echoed "tomorrow at two thirty" came out as "2.30": a number counts as echo when the
@@ -459,17 +510,22 @@ def _listen_for_stop(mic, stop, done, saying, reply, wake=None):
             if phrase := _stop_in(text):
                 # The canceller lets some echo through, mostly as a reply starts, so Jarvis
                 # saying "stop by the office" could otherwise stop itself. Only the stop
-                # phrase's own words count here: the "sir" of an echoed "yes sir" is no reason.
-                if set(_word_list(saying())) & set(phrase.split()):
+                # phrase's stop word counts here: not the "sir" of an echoed "yes sir", nor the
+                # "it" of "stop it".
+                now = saying()
+                if _own_stop(phrase, now):
                     log.info("heard %r, but I just said it myself: ignored", text)
                     events.stop_event("own_words", text, phrase)
                     rec, rec_start = _stop_recognizer(), sum(map(len, heard))
                     continue
-                if _is_echo(_stop_clip(heard, rec_start, result, phrase), reply()):
+                loudness = _loudness(_stop_clip(heard, rec_start, result, phrase, pad=0))
+                sounds_like = any(map(_SOUNDS_LIKE_STOP.fullmatch, _word_list(now)))
+                if _is_echo(_stop_clip(heard, rec_start, result, phrase), reply(), phrase,
+                            loudness, sounds_like):
                     events.stop_event("echo", text, phrase)
                     rec, rec_start = _stop_recognizer(), sum(map(len, heard))
                     continue
-                log.info("heard %r: stopping", text)
+                log.info("heard %r (loudness %.0f): stopping", text, loudness)
                 events.stop_event("stopped", text, phrase)
                 stop.heard = text
                 stop.set()
@@ -514,8 +570,9 @@ def _said_please(text):
 
 
 def _please_roll(text):
-    """Whether to make the owner say please this time: never if they already did."""
-    if _said_please(text):
+    """Whether to make the owner say please this time: never if they already did, or in do
+    not disturb (it's Jarvis's own joke, not an answer)."""
+    if _said_please(text) or dnd.active():
         return False
     return _please_tests_left() > 0 or random.random() < config.SAY_PLEASE_RATE
 
@@ -575,8 +632,10 @@ def _speak(mic, texts, thinking=False, timing=None, stop=None):
     stopped, remembers where, so "continue" can resume."""
     global _unfinished
     stop, done = stop or threading.Event(), threading.Event()
-    saying = ((lambda: " ".join(texts.spoken[-2:])) if isinstance(texts, _Sentences)
-              else (lambda: " ".join(texts)))
+    # What's playing and the one before (its end may still be coming out of the speaker), not
+    # the last sentences Claude wrote: it can be several ahead of the speaker.
+    played = []
+    saying = lambda: " ".join(played[-2:])
     reply = ((lambda: " ".join(texts.spoken)) if isinstance(texts, _Sentences)
              else (lambda: " ".join(texts)))
     # Not over a ringing alarm: there "Hey Jarvis" is _alarm_mode's.
@@ -586,7 +645,6 @@ def _speak(mic, texts, thinking=False, timing=None, stop=None):
                                 name="stop", daemon=True)
     listener.start()
     try:
-        played = []
         first = tts.speak_all(texts, stop=stop, thinking=thinking, played=played, timing=timing)
         if stopped := stop.is_set():
             _unfinished = (texts, max(len(played) - 1, 0))
@@ -651,6 +709,19 @@ def _answer(mic, brain, utterance, follow_up, turn):
         log.info("just the wake word: listening again")
         turn.outcome = "woken again"
         return WOKEN
+    # "Local task, sir?" (offer_local_task): a yes starts it, anything else drops it and is
+    # handled as usual. Heard here rather than by Claude, as with "What should it say, sir?".
+    if (offered := local_task.take_offer("voice")) is not None:
+        yes, extra = local_task.answer(text)
+        if yes:
+            request = offered["request"] + (f" ({extra})" if extra else "")
+            return _local_task(mic, brain, turn, text, request, offered["name"])
+        log.info("local task not wanted: %r", text)
+        if is_cancel(text):  # "No.": nothing more to say (as an answer it would go to Claude)
+            turn.outcome = "cancelled"
+            return False
+    if (request := local_task.direct_request(text)) is not None:  # "local task: ..."
+        return _local_task(mic, brain, turn, text, request)
     # Not while an alarm rings, where "cancel" turns it off (jarvis.alarms).
     answering = follow_up and not _texting and _last_reply and "?" in _last_reply
     if not alarms.ringing() and is_cancel(text, answering):
@@ -843,6 +914,39 @@ def _end_project(mic, p, turn):
     log.info("jarvis (project %s): %s", p.slug, reply)
     mic.clear()
     return False
+
+
+def _local_task(mic, brain, turn, heard, request, name=""):
+    """Open a local task's window (jarvis.local_task) while saying so. No follow-up window:
+    it works on its own, and says when it's finished."""
+    global _last_reply
+    result = {}
+
+    def start():
+        try:
+            result["started"] = local_task.start(request, name, source="voice")
+        except Exception as e:
+            log.exception("couldn't start a local task")
+            result["error"] = e
+
+    starter = threading.Thread(target=start, name="local-task", daemon=True)
+    starter.start()
+    said = [local_task.STARTED]
+    with _speaker:
+        _, stopped = _speak(mic, list(said), timing=turn)
+        starter.join()
+        more = ("I couldn't start it, sir." if "error" in result else
+                local_task.described(result["started"], spoken=True)
+                if result["started"]["where"] == "tmux" else None)
+        if more and stopped != BARGED_IN:
+            said.append(more)
+            _, stopped = _speak(mic, [more], timing=turn)
+    mic.clear()
+    _last_reply = turn.reply = " ".join(said)
+    brain.remember(heard, _last_reply)  # so Claude knows it's running
+    turn.outcome = "local task" if "started" in result else "local task failed"
+    log.info("jarvis (local task): %s", _last_reply)
+    return BARGED_IN if stopped == BARGED_IN else False
 
 
 def _goodnight(mic, turn):
@@ -1038,6 +1142,7 @@ def run():
     tts.get_voice()
     _stop_recognizer()
     notify.register("voice", say)
+    notify.register("voice-answer", lambda text: say(text, answer=True))  # alerts.say(answer=True)
     alarms.on_stop.append(routines.alarm_stopped)  # a morning alarm turned off: good morning
     spotify.duck(False)  # music left turned down by a crash comes back up
     # Silent listeners (private/, jarvis/extras.py) need no wake word: they hear every block.

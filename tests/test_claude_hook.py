@@ -31,13 +31,16 @@ class ClaudeHookTest(unittest.TestCase):
         self.server.close()
         self.dir.cleanup()
 
-    def run_hook(self, event, window=None):
+    def run_hook(self, event, window=None, task=None):
         """What the hook sent for event, the session handed a task two minutes ago (None if nothing)."""
         (self.runtime / "jarvis-claude" / "s1").write_text(str(time.time() - 120))
-        env = {k: v for k, v in os.environ.items() if k not in ("JARVIS_WINDOW", "JARVIS_PROJECT")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("JARVIS_WINDOW", "JARVIS_PROJECT", "JARVIS_LOCAL_TASK")}
         env.update(XDG_RUNTIME_DIR=str(self.runtime), ALERT_SOCKET=self.socket_path)
         if window:
             env["JARVIS_WINDOW"] = window
+        if task:
+            env["JARVIS_LOCAL_TASK"] = task
         event = {"session_id": "s1", "cwd": "/home/nate/jarvis", **event}
         done = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(event), text=True, env=env, timeout=10)
         self.assertEqual(done.returncode, 0)
@@ -63,6 +66,13 @@ class ClaudeHookTest(unittest.TestCase):
         permission = {"hook_event_name": "Notification", "notification_type": "permission_prompt"}
         self.assertEqual(self.run_hook(permission, window="w1"), "I need your permission in jarvis.")
         self.assertEqual(self.run_hook({"hook_event_name": "Stop"}, window="w2"), "I'm finished in jarvis.")
+
+    def test_a_local_task_is_named(self):
+        self.assertEqual(self.run_hook({"hook_event_name": "Stop", "cwd": "/home/nate"}, window="w1",
+                                       task="353 prelab"), "The 353 prelab local task is finished.")
+        permission = {"hook_event_name": "Notification", "notification_type": "permission_prompt"}
+        self.assertEqual(self.run_hook(permission, task="353 prelab"),
+                         "I need your permission in the 353 prelab local task.")
 
     def test_outside_a_jarvis_window_mute_flags_do_nothing(self):
         self.mute("w1")

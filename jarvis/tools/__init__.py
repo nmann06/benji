@@ -68,8 +68,8 @@ def warm_up():
 
 # Import the tool modules so their @tool decorators run.
 from jarvis.tools import (clock, gmail, icloud_calendar, notes, sheets, system,  # noqa: E402,F401
-                          assessments, onedrive, onq, projects, spotify, timers,
-                          dnd, kasa, trello, volume, weather)
+                          assessments, local_tasks, onedrive, onq, projects, spotify, timers,
+                          dnd, kasa, tracker, trello, volume, weather)
 from jarvis import extras  # noqa: E402
 
 extras.load_tools()  # and any in the gitignored private/ (jarvis/extras.py)

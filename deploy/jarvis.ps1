@@ -77,9 +77,11 @@ function Update-JarvisWindow {
         Remove-Item -Recurse -Force $incoming
         return
     }
-    foreach ($item in 'jarvis_code', 'launch.py', 'requirements.txt') {
+    # private/: the window's gitignored extras, if hyde has them (jarvis_code/extras.py)
+    scp -q -r -o ConnectTimeout=10 "${JarvisHyde}:jarvis-wrapper/private" $incoming 2>$null
+    foreach ($item in 'jarvis_code', 'launch.py', 'requirements.txt', 'private') {
         Remove-Item -Recurse -Force (Join-Path $JarvisWindow $item) -ErrorAction SilentlyContinue
-        Move-Item (Join-Path $incoming $item) $JarvisWindow
+        if (Test-Path (Join-Path $incoming $item)) { Move-Item (Join-Path $incoming $item) $JarvisWindow }
     }
     Remove-Item -Recurse -Force $incoming
 

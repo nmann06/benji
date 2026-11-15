@@ -4,8 +4,8 @@
 Send one line of JSON, {"text": "..."}: it's spoken, or posted in Discord if voice is off.
 Or {"ask": "...", "aloud": false}: a question for Jarvis, from the `jarvis` terminal command
 (deploy/ask.py); the reply comes back as one line of JSON, {"reply": "..."}, and with aloud
-it's also spoken. Only this user can connect (the socket is mode 600, in the user's runtime
-directory).
+it's also spoken, in do not disturb too (it's an answer; a {"text"} alert isn't). Only this
+user can connect (the socket is mode 600, in the user's runtime directory).
 """
 
 import json
@@ -15,18 +15,18 @@ import queue
 import socket
 import threading
 
-from jarvis import config, llm, notify
+from jarvis import config, llm, local_task, notify
 
 log = logging.getLogger(__name__)
 
-_queue = queue.Queue()  # spoken one after another, in the order they came
+_queue = queue.Queue()  # (channel, text), spoken one after another, in the order they came
 _brains = {}  # the terminal's conversations: written replies, and ones to be spoken (-a)
 _brains_lock = threading.Lock()
 
 
 def _speak():
     while True:
-        notify.send("voice", _queue.get())
+        notify.send(*_queue.get())
 
 
 def _serve(server):
@@ -55,9 +55,13 @@ def _answer(conn, question, aloud):
                 brain = _brains.get(aloud) or _brains.setdefault(
                     aloud, llm.Brain("terminal", style="voice" if aloud else None))
                 log.info("terminal%s: %s", " (aloud)" if aloud else "", question)
-                reply = brain.ask(question)
+                if (request := local_task.direct_request(question)) is not None:
+                    reply = local_task.described(local_task.start(request, source="terminal"))
+                    brain.remember(question, reply)
+                else:
+                    reply = brain.ask(question)
             if aloud and reply:
-                say(reply, limit=None)
+                say(reply, limit=None, answer=True)
         except Exception as e:
             log.exception("terminal question failed")
             reply = f"Sorry, something went wrong: {type(e).__name__}: {e}"
@@ -68,9 +72,10 @@ def _answer(conn, question, aloud):
             pass  # the terminal gave up waiting
 
 
-def say(text, limit=300):
-    """Speak text after anything already queued (posted in Discord if voice is off)."""
-    _queue.put(text[:limit])
+def say(text, limit=300, answer=False):
+    """Speak text after anything already queued (posted in Discord if voice is off, or if do
+    not disturb is on, unless it's the answer to something the owner asked)."""
+    _queue.put(("voice-answer" if answer else "voice", text[:limit]))
 
 
 def start():

@@ -125,6 +125,9 @@ SETTINGS = [
     S("TRELLO_BOARD", "Services", "Trello board", "text", "todo", "Main todo board"),
     S("SPOTIFY_SPEAKER", "Services", "Spotify speaker", "text", "Jarvis",
       "Spotify device music plays on unless you name another"),
+    S("SPOTIFY_REMOTE_DUCK", "Services", "Music on other devices while listening", "float", "0.2",
+      "Music on another Spotify device (phone, laptop, TV) drops to this fraction of its volume "
+      "while Jarvis listens and talks (0 to 1; 1 leaves it alone)"),
     S("ONEDRIVE_TENANT", "Services", "OneDrive accounts", "text", "common",
       "common, consumers, organizations, or a tenant such as queensu.ca"),
     S("GOOGLE_SHEET_ID", "Services", "Job-search sheet", "text", "", "Google Sheet id, from its URL"),
@@ -202,6 +205,7 @@ RANGES = {
     "ALARM_RING_MINUTES": (1, 240), "ALARM_RAMP_MINUTES": (0.1, 240),
     "ALARM_START_VOLUME": (0, 100), "ALARM_MIN_VOLUME": (0, 100), "ALARM_SNOOZE_MINUTES": (1, 120),
     "ALARM_BEFORE_FIRST_EVENT": (0, 240), "BRIEFING_BEFORE_ALARM": (0, 240),
+    "SPOTIFY_REMOTE_DUCK": (0, 1),
     "MCP_PORT": (1024, 65535), "PANEL_PORT": (1024, 65535), **_EXTRA.get("ranges", {}),
 }
 _OPEN_CHOICES = {"CLAUDE_MODEL", "PROJECT_MODEL", "WHISPER_MODEL"}  # other ids work too

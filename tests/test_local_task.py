@@ -1,0 +1,333 @@
+"""Local tasks (jarvis/local_task.py): the yes to "Local task, sir?", "local task: ..." heard
+by voice, /local in Discord, the window it opens, and the log.
+
+Usage: python -m unittest tests.test_local_task (opens nothing: terminals and tmux are faked)
+"""
+
+import asyncio
+import json
+import shlex
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from jarvis import local_task, voice
+from jarvis.tools import asker, local_tasks
+
+YES = ["Yes.", "Yeah", "Yep!", "Sure.", "Yes please.", "Hey Jarvis, yes.", "Do it.", "Go ahead.",
+       "Yeah, go for it.", "Okay.", "Yes, sir.", "Local task.", "Sounds good", "Yes, thanks Jarvis."]
+NOT_YES = ["No.", "Nope", "No thanks", "Not now.", "Yeah, no.", "Yes, but not now.", "Wait.",
+           "What's the weather?", "Never mind", "Actually, what time is it?", ""]
+
+
+class Answers(unittest.TestCase):
+    def test_yes(self):
+        for text in YES:
+            with self.subTest(text=text):
+                self.assertEqual(local_task.answer(text), (True, ""))
+
+    def test_not_yes(self):
+        for text in NOT_YES:
+            with self.subTest(text=text):
+                self.assertEqual(local_task.answer(text), (False, ""))
+
+    def test_yes_with_more(self):
+        self.assertEqual(local_task.answer("Yes, put it in my Google Drive."),
+                         (True, "put it in my Google Drive"))
+        self.assertEqual(local_task.answer("Yeah, but just do part A"), (True, "do part A"))
+        self.assertEqual(local_task.answer("Yes, but don't upload it."), (True, "don't upload it"))
+
+
+class Direct(unittest.TestCase):
+    def test_direct(self):
+        for text, want in [("Local task: do my 353 prelab", "do my 353 prelab"),
+                           ("Hey Jarvis, local task, write up the lab 3 report.", "write up the lab 3 report."),
+                           ("Run a local task to clean up my resume", "clean up my resume"),
+                           ("Jarvis, start a local task for the 324 assignment", "the 324 assignment"),
+                           ("Do my 353 prelab as a local task.", "Do my 353 prelab")]:
+            with self.subTest(text=text):
+                self.assertEqual(local_task.direct_request(text), want)
+
+    def test_not_direct(self):
+        for text in ["Do my 353 prelab", "What's a local task?", "Local task", "local task: hi",
+                     "Is the local task done?", "What time is it?"]:
+            with self.subTest(text=text):
+                self.assertIsNone(local_task.direct_request(text))
+
+
+class Names(unittest.TestCase):
+    def test_short_names(self):
+        self.assertEqual(local_task.short_name("do my 353 prelab"), "353 prelab")
+        self.assertEqual(local_task.short_name("Write a report on the buck converter lab."),
+                         "report on the buck converter")
+        self.assertEqual(local_task.short_name("?"), "task")
+
+
+class Offers(unittest.TestCase):
+    def tearDown(self):
+        local_task.drop_offer("voice")
+        local_task.drop_offer("discord")
+
+    def test_offer_taken_once(self):
+        local_task.offer("voice", "do my prelab", "prelab")
+        self.assertEqual(local_task.take_offer("voice")["request"], "do my prelab")
+        self.assertIsNone(local_task.take_offer("voice"))
+
+    def test_old_offer_is_dropped(self):
+        local_task.offer("voice", "do my prelab")
+        with mock.patch.object(local_task.time, "monotonic",
+                               return_value=local_task.time.monotonic() + local_task.CONFIRM_SECONDS + 1):
+            self.assertIsNone(local_task.take_offer("voice"))
+
+    def test_tool_offers_in_voice_and_discord_only(self):
+        for channel in ("voice", "discord"):
+            token = asker.set(channel)
+            try:
+                said = local_tasks.offer_local_task("do my 353 prelab", "353 prelab")
+            finally:
+                asker.reset(token)
+            self.assertIn(local_task.QUESTION, said)
+            self.assertTrue(local_task.has_offer(channel))
+        for channel in (None, "claude", "terminal"):
+            token = asker.set(channel)
+            try:
+                said = local_tasks.offer_local_task("do my 353 prelab", "353 prelab")
+            finally:
+                asker.reset(token)
+            self.assertNotIn(local_task.QUESTION, said)
+        self.assertFalse(local_task.has_offer("claude"))
+
+
+class Start(unittest.TestCase):
+    """start() with the desktop, terminal and tmux faked."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        data = Path(self.dir.name)
+        for name, value in (("LOG_FILE", data / "local-tasks.jsonl"),
+                            ("INSTRUCTIONS_FILE", data / "local-task-instructions.md"),
+                            ("SCRIPTS", data / "local-tasks")):
+            p = mock.patch.object(local_task, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.log = data / "local-tasks.jsonl"
+
+    def entries(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_window(self):
+        with mock.patch.object(local_task, "graphical_env", return_value={"DISPLAY": ":0"}), \
+                mock.patch.object(local_task, "_open_window", return_value=True) as window, \
+                mock.patch.object(local_task, "_open_tmux") as tmux:
+            started = local_task.start("do my 353 prelab", "353 prelab", source="voice")
+        tmux.assert_not_called()
+        command, title, env = window.call_args.args
+        self.assertEqual(command, ["/bin/sh", str(local_task.SCRIPTS / f"{started['session_id']}.sh")])
+        argv = shlex.split(Path(command[1]).read_text().split("\nexec ", 1)[1])
+        opts = dict(a[2:].split("=", 1) if "=" in a else (a[2:], True) for a in argv[1:])
+        self.assertEqual(argv[0], str(local_task.WINDOW))
+        self.assertEqual(title, "Local task: 353 prelab")
+        self.assertIn("\nexport JARVIS_LOCAL_TASK='353 prelab'\n", Path(command[1]).read_text())
+        self.assertEqual(env["DISPLAY"], ":0")
+        self.assertNotIn("JARVIS_PROJECT", env)
+        self.assertEqual(opts, {"prompt": "do my 353 prelab", "name": "Local task: 353 prelab",
+                                "session-id": started["session_id"], "mode": "auto", "unattended": True,
+                                "disallowed-tools": "AskUserQuestion",
+                                "append-system-prompt": local_task.LOCAL_TASK_INSTRUCTIONS})
+        self.assertEqual(started["where"], "window")
+        [entry] = self.entries()
+        self.assertEqual((entry["prompt"], entry["name"], entry["source"], entry["session_id"]),
+                         ("do my 353 prelab", "353 prelab", "voice", started["session_id"]))
+        self.assertEqual(local_task.described(started, spoken=True), local_task.STARTED)
+
+    def test_tmux_without_a_desktop(self):
+        with mock.patch.object(local_task, "graphical_env", return_value=None), \
+                mock.patch.object(local_task, "_open_window") as window, \
+                mock.patch.object(local_task, "_open_tmux", return_value=True) as tmux:
+            started = local_task.start("write my cover letter", source="discord")
+        window.assert_not_called()
+        self.assertEqual(started["where"], "tmux")
+        self.assertTrue(started["tmux"].startswith("local-cover-letter-"))
+        self.assertEqual(tmux.call_args.args[1], started["tmux"])
+        self.assertIn("tmux attach -t " + started["tmux"], local_task.described(started))
+        self.assertEqual(self.entries()[0]["where"], "tmux")
+
+    def test_window_failing_falls_back_to_tmux(self):
+        with mock.patch.object(local_task, "graphical_env", return_value={"DISPLAY": ":0"}), \
+                mock.patch.object(local_task, "_open_window", return_value=False), \
+                mock.patch.object(local_task, "_open_tmux", return_value=True):
+            self.assertEqual(local_task.start("do my prelab")["where"], "tmux")
+
+    def test_nothing_opens(self):
+        with mock.patch.object(local_task, "graphical_env", return_value=None), \
+                mock.patch.object(local_task, "_open_tmux", return_value=False):
+            with self.assertRaises(RuntimeError):
+                local_task.start("do my prelab")
+        self.assertFalse(self.log.exists())
+
+    def test_instructions_file_wins(self):
+        self.assertEqual(local_task.instructions(), local_task.LOCAL_TASK_INSTRUCTIONS)
+        local_task.INSTRUCTIONS_FILE.write_text("Save everything in Google Drive.\n")
+        self.assertEqual(local_task.instructions(), "Save everything in Google Drive.")
+
+    def test_the_window_reads_its_options(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        main = local_task.WINDOW.parent / "jarvis_code" / "__main__.py"
+        if not main.exists():
+            self.skipTest("no ~/jarvis-wrapper here")
+        spec = spec_from_file_location("jarvis_window_main", main)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        args = module.parse(local_task.window_command("-v: a request starting with a dash", "x", "id1")[1:])
+        self.assertEqual((args.prompt, args.name, args.session_id, args.mode, args.unattended,
+                          args.disallowed_tools, args.system_prompt),
+                         ("-v: a request starting with a dash", "Local task: x", "id1", "auto", True,
+                          "AskUserQuestion", local_task.instructions()))
+
+    def test_terminal_commands(self):
+        argv = ["jarvis-code", "--prompt", "x"]
+        cmd = local_task.terminal_command("xfce4-terminal", "Local task: x", argv)
+        self.assertEqual(cmd[:2], ["xfce4-terminal", "--disable-server"])
+        self.assertEqual(cmd[-4:], ["-x", *argv])
+        self.assertEqual(local_task.terminal_command("gnome-terminal", "t", argv)[-4:], ["--", *argv])
+
+
+class Utterance:
+    seconds = 1.0
+
+    def __init__(self, text):
+        self.text = text
+
+    def transcribe(self):
+        return self.text, 0.0, 0.0
+
+
+class Voice(unittest.TestCase):
+    """_answer with Claude, the speaker and the window faked."""
+
+    def setUp(self):
+        self.started = {"name": "353 prelab", "session_id": "s1", "where": "window"}
+        patches = [mock.patch.object(voice.spotify, "fix_playlists", side_effect=lambda t: t),
+                   mock.patch.object(voice.extras, "fix_transcript", side_effect=lambda t: t),
+                   mock.patch.object(voice.extras, "contact_name", return_value=None),
+                   mock.patch.object(voice, "_speak", return_value=(None, False)),
+                   mock.patch.object(voice.alarms, "ringing", return_value=False),
+                   mock.patch.object(voice.alarms, "local_reply", return_value=None),
+                   mock.patch.object(voice.local_task, "start", return_value=self.started)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.brain = mock.Mock()
+        for name in ("_texting", "_awaiting_please", "_last_reply", "_unfinished"):
+            self.addCleanup(setattr, voice, name, getattr(voice, name))
+        self.addCleanup(local_task.drop_offer, "voice")
+
+    def answer(self, text, follow_up=False):
+        turn = mock.Mock()
+        return voice._answer(mock.Mock(), self.brain, Utterance(text), follow_up, turn), turn
+
+    def test_yes_starts_it(self):
+        local_task.offer("voice", "do my 353 prelab", "353 prelab")
+        voice._last_reply = local_task.QUESTION
+        answered, turn = self.answer("Yes.", follow_up=True)
+        self.assertIs(answered, False)  # no follow-up window
+        self.assertEqual(turn.outcome, "local task")
+        voice.local_task.start.assert_called_once_with("do my 353 prelab", "353 prelab", source="voice")
+        self.assertEqual(voice._speak.call_args.args[1], [local_task.STARTED])
+        self.brain.ask.assert_not_called()
+        self.brain.remember.assert_called_once_with("Yes.", local_task.STARTED)
+        self.assertFalse(local_task.has_offer("voice"))
+
+    def test_yes_with_more_goes_along(self):
+        local_task.offer("voice", "do my 353 prelab", "353 prelab")
+        self.answer("Yeah, and put it in Google Drive", follow_up=True)
+        voice.local_task.start.assert_called_once_with(
+            "do my 353 prelab (put it in Google Drive)", "353 prelab", source="voice")
+
+    def test_no_drops_it(self):
+        local_task.offer("voice", "do my 353 prelab", "353 prelab")
+        voice._last_reply = local_task.QUESTION
+        answered, turn = self.answer("No.", follow_up=True)
+        self.assertEqual(turn.outcome, "cancelled")
+        voice.local_task.start.assert_not_called()
+        self.assertFalse(local_task.has_offer("voice"))
+
+    def test_something_else_is_answered_as_usual(self):
+        local_task.offer("voice", "do my 353 prelab", "353 prelab")
+        with mock.patch.object(voice, "local_answer", return_value="It's nine o'clock.") as local:
+            answered, turn = self.answer("What time is it?")
+        local.assert_called_once()
+        voice.local_task.start.assert_not_called()
+        self.assertFalse(local_task.has_offer("voice"))
+
+    def test_yes_without_an_offer_is_not_a_task(self):
+        with mock.patch.object(voice, "local_answer", return_value="sentinel"):
+            answered, turn = self.answer("Yes.")
+        voice.local_task.start.assert_not_called()
+
+    def test_local_task_straight_away(self):
+        answered, turn = self.answer("Hey Jarvis, local task: do my 353 prelab")
+        voice.local_task.start.assert_called_once_with("do my 353 prelab", "", source="voice")
+        self.assertEqual(turn.outcome, "local task")
+
+    def test_tmux_is_said(self):
+        self.started.update(where="tmux", tmux="local-353-prelab-1200")
+        self.answer("Local task: do my 353 prelab")
+        said = [c.args[1] for c in voice._speak.call_args_list]
+        self.assertEqual(said[0], [local_task.STARTED])
+        self.assertIn("tmux", said[1][0])
+
+    def test_failure_is_said(self):
+        voice.local_task.start.side_effect = RuntimeError("no terminal")
+        with self.assertLogs("jarvis.voice", "ERROR"):
+            answered, turn = self.answer("Local task: do my 353 prelab")
+        self.assertEqual(turn.outcome, "local task failed")
+        self.assertEqual(voice._speak.call_args.args[1], ["I couldn't start it, sir."])
+
+
+class Discord(unittest.TestCase):
+    """The bot's /local and yes, without Discord."""
+
+    def setUp(self):
+        from jarvis import discord_bot
+        self.bot = mock.Mock()
+        self.bot.brain = mock.Mock()
+        self.local = lambda text: asyncio.run(discord_bot.JarvisBot.local_task(self.bot, self.message, text))
+        self.message = mock.Mock()
+        self.message.channel.send = mock.AsyncMock()
+        self.started = {"name": "353 prelab", "session_id": "s1", "where": "window"}
+        p = mock.patch.object(local_task, "start", return_value=self.started)
+        self.start = p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(local_task.drop_offer, "discord")
+
+    def sent(self):
+        return "".join(c.args[0] for c in self.message.channel.send.call_args_list)
+
+    def test_slash_local(self):
+        self.assertTrue(self.local("/local do my 353 prelab"))
+        self.start.assert_called_once_with("do my 353 prelab", "", "discord")
+        self.assertIn("jarvis -r s1", self.sent())
+        self.assertIn("> do my 353 prelab", self.sent())
+
+    def test_slash_local_alone(self):
+        self.assertTrue(self.local("/local"))
+        self.start.assert_not_called()
+        self.assertIn("Usage", self.sent())
+
+    def test_yes_after_the_offer(self):
+        local_task.offer("discord", "write the lab report", "lab report")
+        self.assertTrue(self.local("yes"))
+        self.start.assert_called_once_with("write the lab report", "lab report", "discord")
+
+    def test_other_messages_go_on(self):
+        local_task.offer("discord", "write the lab report", "lab report")
+        self.assertFalse(self.local("what's due this week?"))
+        self.assertFalse(self.local("yes"))  # the offer went with the last message
+        self.start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

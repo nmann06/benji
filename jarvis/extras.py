@@ -59,6 +59,17 @@ def contact_name(name):
     return _call("contact_name", None, name)
 
 
+def start():
+    """Start the extras' own background work (main.py, before the front ends run)."""
+    _call("start", None)
+
+
+def discord_reply(message_id, text):
+    """The owner replied with text to Discord message message_id: the extras' answer to post,
+    or None if that message isn't one of theirs (the bot then handles it as usual)."""
+    return _call("discord_reply", None, message_id, text)
+
+
 def checks():
     """[(name, check(state, now), seconds between runs)] for the proactive loop."""
     return list(_call("checks", []))

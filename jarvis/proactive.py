@@ -20,6 +20,8 @@
   Zoho's Drafts for the owner to send;
 - intake (jarvis/intake.py): todos and calendar events picked out of OnQ, email and texts,
   added to Trello and Apple Calendar by themselves, and due dates for todos that need one;
+- the habit tracker's new week (jarvis/tools/tracker.py): once Sunday has begun, its block
+  goes in at the top of the sheet, also if the laptop was off at midnight;
 - power alerts: the laptop went on battery, is running low, or was plugged back in;
 - any checks the gitignored private/ adds (jarvis/extras.py).
 
@@ -43,7 +45,7 @@ from pathlib import Path
 import anthropic
 
 from jarvis import alarms, config, extras, intake, job_drafts, notify, project
-from jarvis.tools import dnd, gmail, icloud_calendar, onq, sheets, trello, weather, zoho
+from jarvis.tools import dnd, gmail, icloud_calendar, onq, sheets, tracker, trello, weather, zoho
 from jarvis.tools.clock import TZ
 
 log = logging.getLogger(__name__)
@@ -73,6 +75,8 @@ SOLOIST = Path.home() / ".local" / "bin" / "soloist"  # Jarvis's Spotify speaker
 SOLOIST_LIFETIME = timedelta(days=90)  # builds stop working 90 days after their build date
 SOLOIST_WARN_BEFORE = [14, 3]  # days
 SOLOIST_EVERY = 6 * 60 * 60  # seconds between build-expiry checks
+TRACKER_EVERY = 60  # seconds between habit tracker looks: a new week or month, and hover notes
+# brought up to date with ticks made by hand in the sheet
 BATTERY_WARN_AT = [20, 10]  # percent
 ALL_DAY_TIME = 9  # an all-day deadline counts as due at 9 am for reminders
 TODO_REMIND_DAYS = {"work": 2, "other": 1}  # todo reminders start this many days before the due day
@@ -643,6 +647,7 @@ def run():
                                    ("briefing", check_briefing, 0),
                                    ("power", check_power, 0),
                                    *extras.checks(),
+                                   ("tracker", tracker.check, TRACKER_EVERY),
                                    ("soloist", check_soloist, SOLOIST_EVERY),
                                    ("reminders", check_reminders, REMINDER_EVERY),
                                    ("onq", check_onq, ONQ_EVERY),

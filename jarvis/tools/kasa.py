@@ -8,7 +8,8 @@ asks for the Kasa account's email, password and, if the account has one, the ema
 then keeps only the tokens in data/kasa-token.json. They renew themselves; if they ever stop
 renewing, KASA_USER/KASA_PASSWORD in .env let it log in again on its own.
 
-The switches go by their names in the Kasa app; rename them there.
+The switches go by their names in the Kasa app; rename them there. NICKNAMES gives them
+other names too.
 """
 
 import asyncio
@@ -157,6 +158,20 @@ NUMBERS = {"one": "1", "won": "1", "two": "2", "to": "2", "too": "2", "three": "
            "for": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
            "first": "1", "second": "2", "third": "3", "fourth": "4", "fifth": "5"}
 
+# Other names a switch answers to, by its name in the Kasa app; Jarvis calls it by the first
+NICKNAMES = {"Light 1": ["orange light"],
+             "Light 2": ["big light", "tall light", "triple light"],
+             "Light 3": ["green light", "desk light"]}
+
+
+def _spoken(alias):
+    """What to call a switch: its first nickname, "orange light", or else its own name."""
+    return NICKNAMES[alias][0] if alias in NICKNAMES else alias
+
+
+def _first_up(text):
+    return text[:1].upper() + text[1:]
+
 
 def _norm(name):
     """Words that tell switches apart: "the Light One" -> ["1"]."""
@@ -177,12 +192,15 @@ def _match(name, devices):
     if not words:
         return list(devices.values())
     names = {" ".join(_norm(alias)): device for alias, device in devices.items()}
+    for alias, nicknames in NICKNAMES.items():
+        if alias in devices:
+            names.update({" ".join(_norm(nick)): devices[alias] for nick in nicknames})
     wanted = " ".join(words)
     if wanted in names:
         return [names[wanted]]
     partial = [d for n, d in names.items() if wanted in n or (n and n in wanted)]
     if partial:
-        return partial
+        return list(dict.fromkeys(partial))  # once each, though a name and nickname both match
     close = difflib.get_close_matches(wanted, names, n=1, cutoff=0.8)
     return [names[close[0]]] if close else []
 
@@ -242,7 +260,8 @@ def lights(action, name):
             devices = _list()  # maybe added or renamed in the app since
             chosen = _match(name, devices)
         if not chosen:
-            return f"No switch called {name!r}. Switches: {', '.join(devices) or 'none'}."
+            known = [f"{a} ({', '.join(NICKNAMES[a])})" if a in NICKNAMES else a for a in devices]
+            return f"No switch called {name!r}. Switches: {', '.join(known) or 'none'}."
         results = _act_retrying(chosen, action)
     lines = []
     for device, state in zip(chosen, results):
@@ -250,13 +269,15 @@ def lights(action, name):
             state = "unreachable (offline or unplugged?)"
         else:
             state = "on" if state else "off"
-        lines.append(f"{device.get_alias()}: {state}")
+        alias = device.get_alias()
+        named = f"{_first_up(_spoken(alias))} ({alias})" if alias in NICKNAMES else alias
+        lines.append(f"{named}: {state}")
     return "\n".join(lines)
 
 
 def on_in_turn(gap):
     """Turn the switches on one after another, gap seconds apart, in name order (good
-    morning), leaving out any already on. Returns [(name, True if on now, None if
+    morning), leaving out any already on. Returns [(spoken name, True if on now, None if
     unreachable)] for the ones it switched; raises if Kasa can't be reached at all."""
     with _lock:
         devices = _devices or _list()
@@ -264,7 +285,8 @@ def on_in_turn(gap):
         states = _act_retrying(ordered, "status")
         off = [d for d, on in zip(ordered, states) if on is not True]  # unknown: try it anyway
         results = _act_retrying(off, "on", gap)
-    return [(d.get_alias(), None if isinstance(r, Exception) else r) for d, r in zip(off, results)]
+    return [(_spoken(d.get_alias()), None if isinstance(r, Exception) else r)
+            for d, r in zip(off, results)]
 
 
 def lights_up(result):
@@ -286,7 +308,7 @@ def lights_up_line(result):
         return None
     if len(missed) == len(result["switched"]) and len(missed) > 1:
         return "The lights didn't answer, I'm afraid."
-    return f"{' and '.join(missed)} didn't answer, I'm afraid."
+    return f"{_first_up(' and '.join(missed))} didn't answer, I'm afraid."
 
 
 # Bare "lights on" / "turn off the lights", or just "lights" (a toggle): voice switches every
@@ -326,14 +348,14 @@ def switch_all(action):
     except Exception as e:
         log.warning("couldn't reach the lights: %s", e)
         return "I couldn't reach the lights, I'm afraid."
-    missed = [d.get_alias() for d, r in zip(chosen, results)
+    missed = [_spoken(d.get_alias()) for d, r in zip(chosen, results)
               if r is None or isinstance(r, Exception)]
     if not missed:
         return f"Lights {action}, sir."
     if len(missed) == len(chosen):
         return "The lights didn't answer, I'm afraid."
     names = " and ".join([", ".join(missed[:-1]), missed[-1]] if len(missed) > 1 else missed)
-    return f"{names} didn't answer, I'm afraid; the rest are {action}."
+    return f"{_first_up(names)} didn't answer, I'm afraid; the rest are {action}."
 
 
 def login():

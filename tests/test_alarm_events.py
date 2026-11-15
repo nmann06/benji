@@ -61,6 +61,7 @@ class Fake:
             mock.patch.object(alarms, "add", self.add),
             mock.patch("jarvis.tools.icloud_calendar.events", self.calendar),
             mock.patch("jarvis.tools.kasa.switch_all", lambda state: "Lights off, sir."),
+            mock.patch("jarvis.tools.tracker.goodnight_said"),  # no habit tracker sheet
         ]
         for p in self.patches:
             p.start()

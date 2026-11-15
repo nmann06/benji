@@ -257,13 +257,14 @@ def _stopped_unprompted(ctx, now):
                                 "over its own voice and stopped to listen. That")
     vosk, whisper = stop["vosk"], stop["whisper"]
     if not whisper or not whisper.strip():
-        why = ("Whisper, checking for echo, heard nothing there, and with no words to call its "
-               "own, Jarvis takes that as a stop.")
+        why = ("Whisper, checking for echo, heard nothing there, but it was loud enough to be "
+               "you rather than Jarvis's echo, so Jarvis took it as a stop.")
     else:
         why = f"Whisper, checking for echo, heard {_quoted(whisper.strip())}"
         why += (", which has a stop word in it." if re.search(
             r"\b(stop|cancel|quiet|enough|forget|nevermind)\b", whisper, re.I)
-            else ", which wasn't mostly Jarvis's own words.")
+            else ", with no stop word, but it was loud enough to be you and wasn't mostly "
+                 "Jarvis's own words.")
     return _advice(f"The quick listener (Vosk) heard {_quoted(vosk)}. {why} {_NO_SETTING} If that "
                    "was Jarvis's own voice, check echo cancel on the Setup page or turn the "
                    "speaker down; if it was the room, listen to the audio to see what set it off.")
@@ -279,9 +280,10 @@ def _missed_stop(ctx, now):
         stop = decided[-1]
         if stop["decision"] == "echo":
             return _advice(f"Vosk heard {_quoted(stop['vosk'])}, but Whisper heard "
-                           f"{_quoted(stop['whisper'])} there, mostly Jarvis's own words, so it "
-                           f"was taken for echo. {_NO_SETTING} Saying it louder, or a quieter "
-                           "speaker, helps Whisper hear you over Jarvis.")
+                           f"{_quoted(stop['whisper'])} there: no stop word, and too quiet to "
+                           f"be sure it was you, or mostly Jarvis's own words. So it was taken "
+                           f"for echo. {_NO_SETTING} Saying it louder, or a quieter speaker, "
+                           "helps Whisper hear you over Jarvis.")
         return _advice(f"Vosk heard {_quoted(stop['vosk'])}, but Jarvis was saying that word "
                        f"itself at the time, so it was taken for echo. {_NO_SETTING}")
     heard = [s for s in stops if s["decision"] == "not_a_stop"]

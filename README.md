@@ -281,15 +281,6 @@ devices from seeing each other, so hyde can't reach them directly (about a secon
 
 `.venv/bin/python -m jarvis.tools.kasa` lists the switches it can see.
 
-### Instagram DMs
-
-Every Instagram DM someone sends you is posted in #jarvis with the sender and the whole
-message (`[photo]`, `[reel]` and so on for media), so you don't need the app. A local Matrix
-server and the mautrix-instagram bridge (both user services, 127.0.0.1 only) hold one
-web-style connection to Instagram, logged in with your instagram.com cookies; Jarvis only reads.
-Setup, logging in again when the cookies expire, spotting a Meta block, and turning it off:
-[docs/instagram.md](docs/instagram.md).
-
 ### Discord setup
 
 1. discord.com/developers/applications -> New Application -> Bot -> Reset Token; put it in `.env`
@@ -530,6 +521,47 @@ Claude Code session per project.
 It shares the Pro plan's usage limits with your own Claude Code use (Sonnet by default,
 `PROJECT_MODEL`). Needs `MCP_TOKEN` set for the Jarvis tools (it is).
 
+## Local tasks
+
+A job you'd rather watch (or not) in a real Claude Code session: Jarvis opens a Jarvis window
+(`jarvis-code`, below) on hyde's screen with your request, and it works through it by itself.
+Fire-and-forget: nothing is said while it works, and the usual "finished" alert (Claude Code
+alerts, below; quiet in do not disturb) says "The 353 prelab local task is finished."
+
+> **You:** Hey Jarvis, do my 353 prelab. **Jarvis:** Local task, sir?
+> **You:** Yes. **Jarvis:** Starting it now, sir.
+
+- **Asking:** Claude offers one (`offer_local_task`) for real work: homework, a report, coding,
+  working on files; not for questions it can answer itself, and not when you say "project"
+  (project mode, above). The yes ("yes", "yeah", "do it", "go ahead"; "yes, put it in Google
+  Drive" adds that to the request) is heard by the voice loop itself within two minutes;
+  anything else drops the offer and is answered as usual. "Local task: ...", "run a local task
+  to ..." or "... as a local task" skips the question, by voice, in Discord, or from the terminal
+  (`jarvis local task: ...`). In Discord, `/local <job>` starts one straight away. Claude
+  sessions (the MCP server) can't start one.
+- **What it's told:** your request as its first message, and standing instructions added to its
+  system prompt: work alone and never ask you anything, finish the whole job, find course
+  material on OnQ and in OneDrive, save class work in that class's OneDrive folder (following
+  the folders already there) and everything else in Google Drive unless you said otherwise, and
+  end with a summary of what it did, where the files are, and its assumptions. They're
+  `LOCAL_TASK_INSTRUCTIONS` in `jarvis/local_task.py`; put your own in
+  `data/local-task-instructions.md` to override them. It has the claude.ai connectors the
+  window has: Jarvis (OnQ, OneDrive, ...) and Google Drive.
+- **Permissions:** Claude Code's auto mode (a classifier approves routine actions and blocks
+  risky ones), and the window runs `--unattended`: AskUserQuestion is switched off, and a
+  permission prompt nobody answers in two minutes is refused, so it never stalls. Type anything
+  in the window to take over; from then on it waits for you as usual.
+- **Finding it later:** the window and conversation are named "Local task: <name>" (in `/resume`
+  and `jarvis -r`). Each one is logged in `data/local-tasks.jsonl` (time, request, session id);
+  `jarvis -r <session id>` reopens it. It runs in the home folder, keeping working files in
+  `~/local-tasks/`.
+- **No desktop:** if there's no graphical session (no one logged in), it runs in a tmux session
+  instead (`tmux attach -t local-...`), and Jarvis says so. The window (or tmux) is in a systemd
+  scope of its own, so restarting Jarvis doesn't close it.
+
+It uses the Pro plan's usage like any other Jarvis window. `LOCAL_TASK_WINDOW` (default
+`~/jarvis-wrapper/jarvis-code`) and `LOCAL_TASK_FOLDER` (default `~`) change where it runs.
+
 ## Alarms
 
 Handled entirely by `jarvis/alarms.py`, never by Claude, so it can't claim an alarm is set when
@@ -598,8 +630,9 @@ any is on, else all on); anything that names a switch or asks about them goes to
 "Hey Jarvis, do not disturb" (or "DND on", in Discord too) and Jarvis stops giving you
 notifications until "do not disturb off" / "you can talk again": alerts it starts itself
 (timers, "I'm finished in ...", `tell_owner`, project updates) are posted in #jarvis with a 🔕
-instead of spoken. Alarms still ring, and "Hey Jarvis" is still answered out loud, chimes,
-replies, follow-ups and all. Claude can also turn it
+instead of spoken, and a request never gets "Say please.". Alarms still ring, and whatever you
+ask is still answered as usual: "Hey Jarvis" out loud, chimes, replies, follow-ups and all,
+Discord in Discord, and the terminal (spoken too with `jarvis -a`). Claude can also turn it
 on for a while with the `do_not_disturb` tool ("no notifications for an hour"). The state is in
 `data/dnd.json`, so it lasts through a restart.
 
@@ -661,8 +694,8 @@ without posting.
 ## Tools
 
 Claude can call: `get_events` / `add_event` (Apple Calendar over iCloud CalDAV; adds only, never
-edits or deletes, and DMs you a record of each event added), `get_time_and_date`, `set_timer` / `list_timers`, `add_note` / `list_notes` / `read_note`
-(Google Docs in the Jarvis Notes Drive folder), `get_weather` (local weather, Open-Meteo), `system_status`, Spotify (`spotify_now_playing`, `spotify_play`, `spotify_control`, `spotify_devices`), `speaker_volume` (Jarvis and the music together; Spotify's own volume is the music alone), `lights` (Kasa switches, above), OneDrive (`onedrive_list`, `onedrive_search`, `onedrive_read`, `onedrive_create_folder`, `onedrive_save`; never deletes or overwrites), `start_project` / `project_message` / `resume_project` / `list_projects` / `cancel_delayed_project` (project mode, above), OnQ and Smith Learning (read-only):
+edits or deletes, and DMs you a record of each event added), `get_time_and_date`, `get_time_in` (another time zone; Vancouver is pinned to UTC-7, since BC stopped changing its clocks and Ubuntu's tzdata hasn't caught up), `set_timer` / `list_timers`, `add_note` / `list_notes` / `read_note`
+(Google Docs in the Jarvis Notes Drive folder), `get_weather` (local weather, Open-Meteo), `system_status`, Spotify (`spotify_now_playing`, `spotify_play`, `spotify_control`, `spotify_devices`), `speaker_volume` (Jarvis and the music together; Spotify's own volume is the music alone), `lights` (Kasa switches, above), OneDrive (`onedrive_list`, `onedrive_search`, `onedrive_read`, `onedrive_create_folder`, `onedrive_save`; never deletes or overwrites), `start_project` / `project_message` / `resume_project` / `list_projects` / `cancel_delayed_project` (project mode, above), `offer_local_task` (local tasks, above), OnQ and Smith Learning (read-only):
 `onq_courses`, `onq_due` (assignments with submitted/not, quizzes, course events),
 `onq_announcements`, `onq_grades`, `onq_syllabus` (plus any "deliverable guidance" document; text cached in `data/onq-syllabi/`),
 `onq_content` (everything posted under Content, plus pages linked from module descriptions, as some

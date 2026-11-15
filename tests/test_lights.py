@@ -67,6 +67,13 @@ class Match(unittest.TestCase):
         self.assertEqual(self.names("the light two"), ["Light 2"])
         self.assertEqual(self.names("bedroom"), [])
 
+    def test_nickname(self):
+        for name in ("tall light", "the triple light", "big light", "the big lights", "tall"):
+            self.assertEqual(self.names(name), ["Light 2"], name)
+        self.assertEqual(self.names("the orange light"), ["Light 1"])
+        self.assertEqual(self.names("green light"), ["Light 3"])
+        self.assertEqual(self.names("desk"), ["Light 3"])
+
 
 class SwitchAll(unittest.TestCase):
     def switch(self, action, results):
@@ -82,9 +89,9 @@ class SwitchAll(unittest.TestCase):
 
     def test_some_unreachable(self):
         self.assertEqual(self.switch("off", [False, None, False]),
-                         "Light 2 didn't answer, I'm afraid; the rest are off.")
+                         "Big light didn't answer, I'm afraid; the rest are off.")
         self.assertEqual(self.switch("on", [None, True, OSError()]),
-                         "Light 1 and Light 3 didn't answer, I'm afraid; the rest are on.")
+                         "Orange light and green light didn't answer, I'm afraid; the rest are on.")
 
     def test_none_answer(self):
         self.assertEqual(self.switch("on", [None, None, None]),

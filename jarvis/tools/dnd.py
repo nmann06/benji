@@ -1,6 +1,8 @@
-"""Do not disturb: while it's on, Jarvis gives no notifications. Alerts it starts itself
-(timers, "I'm finished in ...", tell_owner, the phone battery, reminders) are posted in Discord
-instead of spoken; alarms still ring, and "Hey Jarvis" is still answered out loud. The state
+"""Do not disturb: while it's on, Jarvis says nothing it starts itself, but still answers
+whatever the owner asks. Alerts it starts itself (timers, "I'm finished in ...", tell_owner, the
+phone battery, reminders) are posted in Discord instead of spoken, and a request never gets
+"Say please."; alarms still ring. What the owner asks is answered as usual: "Hey Jarvis" and
+follow-ups out loud, Discord in Discord, and the terminal (aloud with `jarvis -a`). The state
 is kept in data/dnd.json, so it lasts through a restart; the settings window (jarvis-wrapper's
 /jarvis settings) writes the same file.
 
@@ -58,13 +60,15 @@ def set_dnd(on, minutes=None):
     if not on:
         return "Do not disturb is off, sir."
     return (f"Do not disturb is on until {until:%-I:%M %p}." if until else
-            "Do not disturb is on. I'll post alerts in Discord instead of saying them.")
+            "Do not disturb is on. I'll still answer you, but alerts go to Discord.")
 
 
-@tool("Do not disturb: while on, Jarvis doesn't speak alerts it starts itself (timers, "
-      "updates, tell_owner go to Discord instead; alarms still ring), but still answers out "
-      "loud when the owner says Hey Jarvis. Turn it on or off, or check it with status (only "
-      "change it when asked to); minutes is how long it stays on, 0 for until turned off.",
+@tool("Do not disturb: while on, Jarvis says nothing it starts itself (timers, reminders, "
+      "updates and tell_owner go to Discord instead; alarms still ring), but it still answers "
+      "everything the owner asks, as usual: out loud by voice, and in Discord or the terminal. "
+      "Never stay quiet or hold back an answer because it is on. Turn it on or off, or check it "
+      "with status (only change it when asked to); minutes is how long it stays on, 0 for "
+      "until turned off.",
       action={"type": "string", "enum": ["on", "off", "status"]},
       minutes={"type": "integer", "minimum": 0})
 def do_not_disturb(action, minutes):

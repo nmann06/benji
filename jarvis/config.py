@@ -60,6 +60,8 @@ TODO_REMIND_TIMES = sorted({time(int(h), int(m)) for h, m in re.findall(
     r"\b(\d{1,2}):(\d\d)\b", os.getenv("TODO_REMIND_TIMES", "9:00,17:00"))
     if int(h) < 24 and int(m) < 60}) or [time(9), time(17)]
 GOOGLE_SHEET_ID = os.getenv("GOOGLE_SHEET_ID", "")  # job-search sheet, from its URL
+# The habit tracker sheet (jarvis/tools/tracker.py), from its URL; empty = no tracker
+TRACKER_SHEET_ID = os.getenv("TRACKER_SHEET_ID", "")
 # Zoho Mail over IMAP, a second inbox beside Gmail (README: Zoho setup): the address, an
 # application-specific password, and the IMAP server of the account's Zoho data centre
 ZOHO_USER = os.getenv("ZOHO_USER", "")
@@ -79,6 +81,9 @@ SPOTIFY_CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "")  # from developer.spotify
 # Spotify device that plays out of Jarvis's own speaker (Soloist, deploy/soloist.service); music
 # goes there unless the owner names another device.
 SPOTIFY_SPEAKER = os.getenv("SPOTIFY_SPEAKER", "Jarvis")
+# While Jarvis listens and talks, music on another Spotify device (phone, laptop, TV) is turned
+# down to this fraction of its volume through the Web API; 1 leaves it alone.
+SPOTIFY_REMOTE_DUCK = float(os.getenv("SPOTIFY_REMOTE_DUCK", "0.2"))
 ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID", "")  # Entra app registration (README)
 # Which accounts can sign in: common (any), consumers (personal), organizations, or a
 # school or work tenant such as queensu.ca

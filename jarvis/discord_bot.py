@@ -3,20 +3,23 @@
 It answers the owner's DMs, and in servers it answers the owner when @mentioned, when they reply
 to one of its messages, or anywhere in a channel named DISCORD_CHANNEL. Only DISCORD_OWNER_ID gets
 answers; messages from anyone else are ignored. Each project (jarvis.project) gets a thread in
-that channel; what the owner writes there goes to the project.
+that channel; what the owner writes there goes to the project. "/local <job>" starts a local
+task (jarvis.local_task) on hyde straight away.
 """
 
 import asyncio
 import logging
+import re
 
 import discord
 
-from jarvis import alarms, config, llm, notify, project, routines
+from jarvis import alarms, config, extras, llm, local_task, notify, project, routines
 from jarvis.tools import dnd
 
 log = logging.getLogger(__name__)
 
 LIMIT = 2000  # Discord's maximum message length
+_LOCAL = re.compile(r"^/local\b\s*(.*)$", re.I | re.S)  # a text command: the bot has no slash commands
 
 
 def _chunks(text):
@@ -44,6 +47,8 @@ class JarvisBot(discord.Client):
         # Alerts come from other threads (timers, the voice loop), so hop onto the bot's loop.
         notify.register("discord", lambda text: asyncio.run_coroutine_threadsafe(
             self.alert(text), loop).result(timeout=30))
+        notify.register("discord-channel", lambda name, text: asyncio.run_coroutine_threadsafe(
+            self.alert(text, name), loop).result(timeout=30))
         project.connect_discord(
             lambda title: asyncio.run_coroutine_threadsafe(
                 self.open_thread(title), loop).result(timeout=30),
@@ -52,18 +57,54 @@ class JarvisBot(discord.Client):
         log.info("discord: logged in as %s, talking to %s; alerts go to %s", self.user,
                  self.owner, f"#{self.home} in {self.home.guild}" if self.home else "DMs")
 
-    async def alert(self, text):
-        """Something Jarvis says unprompted: posted in #jarvis, with an @mention if
-        DISCORD_MENTION is on (that notifies even when the server is muted). Falls back to a DM
-        if that channel doesn't exist."""
-        if self.home is None:
+    async def alert(self, text, channel=None):
+        """Something Jarvis says unprompted: posted in #jarvis (or the server's channel of that
+        name, if it has one), with an @mention if DISCORD_MENTION is on (that notifies even when
+        the server is muted). Falls back to a DM if #jarvis doesn't exist."""
+        where = next((ch for g in self.guilds for ch in g.text_channels if ch.name == channel),
+                     None) if channel else None
+        if channel and where is None:
+            log.warning("discord: no #%s channel, posting in #%s", channel, config.DISCORD_CHANNEL)
+        where = where or self.home
+        if where is None:
             for part in _chunks(text):
                 await self.owner.send(part)
             return
         if config.DISCORD_MENTION:
             text = f"{self.owner.mention} {text}"
         for part in _chunks(text):
-            await self.home.send(part, allowed_mentions=discord.AllowedMentions(users=[self.owner]))
+            await where.send(part, allowed_mentions=discord.AllowedMentions(users=[self.owner]))
+
+    async def local_task(self, message, text):
+        """Start a local task for "/local <job>", "local task: <job>" or a yes to "Local task,
+        sir?", and say what was started. Whether text was one of those."""
+        name = ""
+        if m := _LOCAL.match(text):
+            request = m[1].strip()
+            if not request:
+                await message.channel.send("Usage: `/local <what to do>`, e.g. `/local do my 353 prelab`")
+                return True
+        elif (offered := local_task.take_offer("discord")) is not None:
+            yes, extra = local_task.answer(text)
+            if not yes:
+                return False  # dropped: answered as usual
+            request = offered["request"] + (f" ({extra})" if extra else "")
+            name = offered["name"]
+        elif (request := local_task.direct_request(text)) is None:
+            return False
+        log.info("discord you (local task): %s", request)
+        loop = asyncio.get_running_loop()
+        try:
+            started = await loop.run_in_executor(None, local_task.start, request, name, "discord")
+        except Exception as e:
+            log.exception("couldn't start a local task")
+            await message.channel.send(f"I couldn't start the local task: {e}")
+            return True
+        reply = local_task.described(started)
+        for part in _chunks(f"{reply}\n> " + request.replace("\n", "\n> ")):
+            await message.channel.send(part)
+        self.brain.remember(text, reply)
+        return True
 
     async def open_thread(self, title):
         """A new thread in #jarvis for a project; its id, or None without that channel."""
@@ -91,11 +132,21 @@ class JarvisBot(discord.Client):
     async def on_message(self, message):
         if message.author.id != config.DISCORD_OWNER_ID:
             return
+        if message.reference and message.reference.message_id and message.content.strip():
+            # A reply to something the extras posted (e.g. through a webhook) is theirs to answer
+            reply = await asyncio.get_running_loop().run_in_executor(
+                None, extras.discord_reply, message.reference.message_id, message.content.strip())
+            if reply:
+                log.info("discord jarvis (extras reply): %s", reply)
+                await message.channel.send(reply)
+                return
         p = project.by_thread(message.channel.id)
         if p is None and not self._addressed(message):
             return
         text = message.content.replace(self.user.mention, "").replace(f"<@!{self.user.id}>", "").strip()
         if not text:
+            return
+        if await self.local_task(message, text):
             return
         if p is not None:
             log.info("discord you (project %s): %s", p.slug, text)

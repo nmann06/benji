@@ -39,10 +39,13 @@ def record(text):
     post(text)
 
 
-def post(text):
+def post(text, channel=None):
     """Post in Discord only (records, reminders, the morning briefing); never spoken, so
-    nothing talks out loud at night."""
+    nothing talks out loud at night. With a channel name, in that channel of the server
+    (#jarvis if it has none)."""
     sink = _sinks.get("discord")
+    if channel and "discord-channel" in _sinks:
+        sink = lambda text: _sinks["discord-channel"](channel, text)  # noqa: E731
     log.info("post%s: %s", "" if sink else " (discord not running)", text)
     if sink:
         try:

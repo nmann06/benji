@@ -163,17 +163,20 @@ def _save(data):
 
 
 def alarms():
-    """Set alarms, soonest first: dicts with "at" (aware datetime), "sound", "id"."""
+    """Set alarms, soonest first: dicts with "at" (aware datetime), "sound", "id", and for a
+    snoozed one "set_for" (text: when the alarm it came from was set for)."""
     with _lock:
         out = [dict(a, at=datetime.fromisoformat(a["at"])) for a in _load()["alarms"]]
     return sorted(out, key=lambda a: a["at"])
 
 
-def add(at, sound_name=None):
+def add(at, sound_name=None, set_for=None):
     with _lock:
         data = _load()
         alarm = {"id": max((a["id"] for a in data["alarms"]), default=0) + 1,
                  "at": at.isoformat(timespec="seconds"), "sound": sound_name or data["sound"]}
+        if set_for:  # a snooze: the habit tracker's up-by goal goes by the first alarm's time
+            alarm["set_for"] = set_for
         data["alarms"].append(alarm)
         _save(data)
     _wake.set()
@@ -243,7 +246,8 @@ def snooze():
     r["snoozed"] = True
     if not stop():
         return None
-    return add(datetime.now(TZ) + timedelta(minutes=SNOOZE_MINUTES), r["alarm"]["sound"])
+    first = r["alarm"].get("set_for") or r["alarm"]["at"].isoformat(timespec="seconds")
+    return add(datetime.now(TZ) + timedelta(minutes=SNOOZE_MINUTES), r["alarm"]["sound"], first)
 
 
 def _paplay():

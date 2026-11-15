@@ -7,6 +7,10 @@ Wants=pipewire.service pipewire-pulse.service wireplumber.service
 [Service]
 # SOLOIST_API_KEY=... (mode 600); soloist only takes the key as an argument.
 EnvironmentFile=%h/.config/soloist/soloist.env
+# A user service can't wait for network-online.target, and started before the network soloist
+# never finishes restoring its session (no "logged in", missing from Spotify's devices): wait for DNS.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 90); do getent hosts apresolve.spotify.com >/dev/null && exit 0; sleep 2; done'
+TimeoutStartSec=240
 ExecStart=%h/.local/bin/soloist --device-name Jarvis --api-key ${SOLOIST_API_KEY} --initial-volume 60 --cache-size 1000
 Restart=always
 RestartSec=10

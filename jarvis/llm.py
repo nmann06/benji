@@ -288,6 +288,12 @@ class Brain:
         return reply
 
 
+    def remember(self, text, reply):
+        """Add an exchange handled without Claude (the yes to "Local task, sir?"), so it knows."""
+        with self._lock:
+            self._history.append([{"role": "user", "content": text},
+                                  {"role": "assistant", "content": reply}])
+
     def forget_last(self):
         """Drop the last exchange from the history (Jarvis's "Say please.": Claude copied it)."""
         with self._lock:

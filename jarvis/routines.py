@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import datetime, timedelta
 
 from jarvis import alarms, proactive, project
-from jarvis.tools import dnd, kasa
+from jarvis.tools import dnd, kasa, tracker
 from jarvis.tools.clock import TZ
 
 log = logging.getLogger(__name__)
@@ -35,8 +35,9 @@ _last_alarm_morning = None  # the day a turned-off alarm last started good morni
 
 def alarm_stopped(alarm):
     """alarms.on_stop: the owner turned an alarm off. A morning one starts good morning, once
-    a day."""
+    a day. One set for before the up-by time ticks that goal in the habit tracker."""
     global _last_alarm_morning
+    tracker.alarm_turned_off(alarm)  # in the background
     now = datetime.now(TZ)
     if proactive.MORNING_FROM <= now.hour < proactive.BRIEFING_LATEST_HOUR \
             and _last_alarm_morning != now.date():
@@ -86,7 +87,9 @@ def _first_event_note(now, channel):
 def goodnight(channel):
     """Turn the lights off; returns what to say: goodnight, when the alarm is, and any light
     that didn't answer. The caller turns do not disturb on once it's been said (with it on,
-    the voice would only post it)."""
+    the voice would only post it). Before the bed-by time, it ticks that goal in the habit
+    tracker (in the background)."""
+    tracker.goodnight_said()
     lights = kasa.switch_all("off")
     now = datetime.now(TZ)
     reply = "Goodnight, sir."

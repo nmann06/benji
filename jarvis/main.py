@@ -46,9 +46,9 @@ def main():
     if config.DISCORD_TOKEN and not config.DISCORD_OWNER_ID:
         raise SystemExit("DISCORD_TOKEN is set but DISCORD_OWNER_ID isn't")
     if config.DISCORD_TOKEN:
-        from jarvis import discord_bot, instagram, proactive
+        from jarvis import discord_bot, extras, proactive
         proactive.start()  # briefing, reminders and email alerts, once the bot is connected
-        instagram.start()  # Instagram DMs, if the bridge is set up (docs/instagram.md)
+        extras.start()  # private/'s background work, if it has any
         discord_bot.run()  # blocks
         os._exit(1)
     else:

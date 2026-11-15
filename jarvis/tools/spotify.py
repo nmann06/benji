@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
@@ -65,8 +66,8 @@ def _token():
         return token["access_token"]
 
 
-def _call(method, path, **kwargs):
-    r = requests.request(method, API + path, timeout=10,
+def _call(method, path, timeout=10, **kwargs):
+    r = requests.request(method, API + path, timeout=timeout,
                          headers={"Authorization": f"Bearer {_token()}"}, **kwargs)
     if r.status_code == 204 or not r.content:
         return None
@@ -169,6 +170,7 @@ def _own_playlist(query):
       device={"type": "string", "description": "Device name to play on, only if the owner names "
               "one (e.g. 'my laptop'); empty plays out of Jarvis's own speaker"})
 def spotify_play(query, kind, device):
+    _forget_remote_pause()  # the owner's own say on the music: don't resume what was paused for them
     device_id = _device(device)
     params = {"device_id": device_id} if device_id else {}
     if not query.strip():
@@ -203,6 +205,8 @@ VOLUME_STEP = 15  # "Spotify volume up/down"
       volume_percent={"type": "integer", "minimum": 0, "maximum": 100,
                       "description": "For action volume; otherwise anything"})
 def spotify_control(action, volume_percent):
+    if not action.startswith("volume") and _forget_remote_pause() and action == "pause":
+        return "Paused."  # already, by the wake word; it now stays that way
     if action == "pause":
         _call("PUT", "/me/player/pause")
     elif action == "resume":
@@ -247,22 +251,38 @@ _SPEAKER_STREAM = {"node.name": "spotify", "application.process.binary": "spotif
 DUCK_FILE = config.ROOT / "data" / "spotify-duck.json"
 _ducks = 0
 _duck_lock = threading.Lock()
+# Music on another Spotify device (a phone, the Windows laptop, a TV) is turned down through the
+# Web API instead, in the background so the wake chime never waits on Spotify. Its volume from
+# before is kept on disk until it's put back, so a second wake before then (or a restart) never
+# takes the turned-down level for the original.
+REMOTE_DUCK_LEVEL = config.SPOTIFY_REMOTE_DUCK  # fraction of its volume; 1 leaves it alone
+REMOTE_DUCK_FILE = config.ROOT / "data" / "spotify-remote-duck.json"
+REMOTE_TIMEOUT = 3  # seconds per Web API call
+# Devices round the volume they're set to (a phone has 15 or 16 steps), so a volume this close
+# to the one Jarvis set or saved counts as untouched by the owner.
+_REMOTE_SLACK = 5
+_remote = ThreadPoolExecutor(max_workers=1, thread_name_prefix="spotify-duck")  # in order
 
 
 def _set_stream_volume(index, raw):
     subprocess.run(["pactl", "set-sink-input-volume", str(index), *map(str, raw)], timeout=2)
 
 
-def duck(on):
+def duck(on, remote=True):
     """Turn the music on Jarvis's speaker down while Jarvis listens and talks (on=True), and back
     to where it was after (on=False). Calls nest: the music comes back up when the last one ends.
     Done on the speaker's PipeWire stream, so it is instant. Soloist keeps its Spotify volume in
-    that stream, so it is saved and put back exactly, never just set to 100%."""
+    that stream, so it is saved and put back exactly, never just set to 100%. Music on another
+    Spotify device is turned down too, or paused if it can't be (an iPhone), through the Web API
+    in the background (_remote_duck), unless remote=False (an alert: the owner's own music
+    carries on). Putting it back always runs, and does nothing if nothing was turned down."""
     global _ducks
     with _duck_lock:
         _ducks = _ducks + 1 if on else max(_ducks - 1, 0)
         if _ducks > (1 if on else 0):
             return
+        if remote or not on:
+            _remote.submit(_remote_duck_quietly, on)
         try:
             if on:
                 streams = json.loads(subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"],
@@ -281,6 +301,95 @@ def duck(on):
                 DUCK_FILE.unlink()
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             log.warning("couldn't %s the music: %s", "lower" if on else "raise", e)
+
+
+def _near(volume, target):
+    return volume is not None and abs(volume - target) <= _REMOTE_SLACK
+
+
+def _forget_remote_pause():
+    """The owner asked for something on the music themselves, so music the wake word paused
+    stays as they leave it, not resumed at the end. True if there was such a pause."""
+    try:
+        paused = json.loads(REMOTE_DUCK_FILE.read_text()).get("paused")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if paused:
+        REMOTE_DUCK_FILE.unlink(missing_ok=True)
+    return bool(paused)
+
+
+def _remote_duck(on):
+    """Turn the music down on the active Spotify device if it isn't Jarvis's own speaker
+    (on=True), or put it back (on=False), unless the owner has changed it since. A device whose
+    volume Spotify can't set (an iPhone: Apple doesn't allow it) is paused, then resumed."""
+    try:
+        saved = json.loads(REMOTE_DUCK_FILE.read_text())
+    except (OSError, ValueError):
+        saved = None
+    if not on and not saved:
+        return
+    if on and not (REMOTE_DUCK_LEVEL < 1 and config.SPOTIFY_CLIENT_ID and TOKEN_FILE.exists()):
+        return
+    state = _call("GET", "/me/player", timeout=REMOTE_TIMEOUT) or {}
+    device = state.get("device") or {}
+    volume = device.get("volume_percent")
+    same = bool(saved) and saved["id"] == device.get("id")
+    if on:
+        if same and (not state.get("is_playing") if saved.get("paused") else _near(volume, saved["ducked"])):
+            return  # still down or paused from last time (its put-back failed): what's saved stands
+        if (not state.get("is_playing") or not device.get("id") or device.get("is_restricted")
+                or device.get("name", "").lower() == config.SPOTIFY_SPEAKER.lower()):
+            return
+        if not device.get("supports_volume", True):
+            REMOTE_DUCK_FILE.parent.mkdir(exist_ok=True)
+            REMOTE_DUCK_FILE.write_text(json.dumps({"id": device["id"], "name": device.get("name"),
+                                                    "paused": True}))
+            _call("PUT", "/me/player/pause", timeout=REMOTE_TIMEOUT, params={"device_id": device["id"]})
+            log.info("music on %s paused (its volume can't be set)", device.get("name"))
+            return
+        if volume is None:
+            return
+        ducked = round(volume * max(REMOTE_DUCK_LEVEL, 0))
+        if ducked >= volume:
+            return
+        # Saved first: if the call times out but still goes through, it's put back all the same.
+        REMOTE_DUCK_FILE.parent.mkdir(exist_ok=True)
+        REMOTE_DUCK_FILE.write_text(json.dumps({"id": device["id"], "name": device.get("name"),
+                                                "volume": volume, "ducked": ducked}))
+        _call("PUT", "/me/player/volume", timeout=REMOTE_TIMEOUT,
+              params={"volume_percent": ducked, "device_id": device["id"]})
+        log.info("music on %s turned down %d%% -> %d%%", device.get("name"), volume, ducked)
+        return
+    if saved.get("paused"):
+        # Still paused where Jarvis paused it: play on. Playing again, or moved, is the owner's doing.
+        if same and not state.get("is_playing"):
+            _call("PUT", "/me/player/play", timeout=REMOTE_TIMEOUT, params={"device_id": saved["id"]})
+            log.info("music on %s resumed", saved["name"])
+        else:
+            log.info("music on %s left as it is: played or moved while Jarvis talked", saved["name"])
+        REMOTE_DUCK_FILE.unlink(missing_ok=True)
+        return
+    # Still where Jarvis put it, or already back where it was (a device can be slow to report
+    # the new volume): put it back. Anything else is the owner's doing, so it's left alone.
+    if same and (_near(volume, saved["ducked"]) or _near(volume, saved["volume"])):
+        _call("PUT", "/me/player/volume", timeout=REMOTE_TIMEOUT,
+              params={"volume_percent": saved["volume"], "device_id": saved["id"]})
+        log.info("music on %s back up to %d%%", saved["name"], saved["volume"])
+    else:
+        log.info("music on %s left at %s%%: changed or moved while Jarvis talked",
+                 saved["name"], volume)
+    REMOTE_DUCK_FILE.unlink(missing_ok=True)
+
+
+def _remote_duck_quietly(on):
+    """_remote_duck, with Spotify errors (rate limits, no device, offline) only logged: the music
+    staying as it is never matters enough to interrupt anything. A failed put-back keeps the
+    saved volume to try again at the next one."""
+    try:
+        _remote_duck(on)
+    except Exception as e:  # noqa: BLE001 - requests, RuntimeError from _call/_token, OSError
+        log.warning("couldn't %s the music on the Spotify device: %s", "lower" if on else "raise", e)
 
 
 def login():

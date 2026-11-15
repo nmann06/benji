@@ -12,6 +12,8 @@ than JARVIS_CLAUDE_MIN_SECONDS (default 30) after you last sent Claude a message
 A Jarvis window (~/jarvis-wrapper) muted with /mute isn't said to be finished: it runs its
 Claude Codes with JARVIS_WINDOW set, and /mute leaves a flag file named for it under
 $XDG_RUNTIME_DIR/jarvis-claude/muted. What needs you is still said.
+A local task's window (jarvis/local_task.py) runs with JARVIS_LOCAL_TASK set to its name, which
+is said instead of the folder.
 """
 
 import json
@@ -55,8 +57,13 @@ def mark(session):
 
 def message(event):
     name, where = event.get("hook_event_name"), project(event.get("cwd", ""))
+    task = os.getenv("JARVIS_LOCAL_TASK", "").strip()
+    if task:
+        where = f"the {task} local task"
     if name == "Stop":
-        return None if muted() else f"I'm finished in {where}."
+        if muted():
+            return None
+        return f"The {task} local task is finished." if task else f"I'm finished in {where}."
     if name == "Notification":
         kind = event.get("notification_type")
         if kind == "permission_prompt":

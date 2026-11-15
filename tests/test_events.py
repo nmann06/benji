@@ -467,12 +467,15 @@ class SpokenReports(Hooks):
                 "I didn't say Hey Jarvis.": "false_wake", "Missed wake.": "missed_wake",
                 "You misheard me.": "misheard", "You didn't stop.": "missed_stop",
                 "I said stop!": "missed_stop", "I didn't say stop.": "stopped_unprompted",
-                "Wrong answer.": "wrong_answer"}
+                "Wrong answer.": "wrong_answer", "Ghostwake": "false_wake",
+                "Jarvis False wave": "false_wake", "Felswake": "false_wake",
+                "Ghost wake.": "false_wake", "Mr. Wake": "missed_wake"}
         for text, kind in said.items():
             self.assertEqual(voice.report_request(text), kind, text)
             self.assertFalse(voice.is_cancel(text), text)
         for text in ("I said Hey Jarvis.", "That's wrong, it's Tuesday.", "Stop.",
-                     "Why did you stop the music?", "Cancel my alarm."):
+                     "Why did you stop the music?", "Cancel my alarm.",
+                     "Play False Wave.", "Wake up."):
             self.assertIsNone(voice.report_request(text), text)
 
     def test_missed_wake_leaves_out_the_wake_that_worked(self):

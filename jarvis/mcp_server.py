@@ -24,6 +24,7 @@ import threading
 from aiohttp import web
 
 from jarvis import alerts, config, llm, notify, tools
+from jarvis.tools import dnd
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +72,11 @@ def _ask(message):
 def _tell(text, aloud):
     if aloud:
         alerts.say(text)  # queued behind anything else being said
-        return "Jarvis will say it now." if notify.available("voice") else \
-            "Voice is off, so it was posted in #jarvis instead."
+        if not notify.available("voice"):
+            return "Voice is off, so it was posted in #jarvis instead."
+        if dnd.active():  # not asked for by the owner, so it's not spoken
+            return "Do not disturb is on, so it was posted in #jarvis instead."
+        return "Jarvis will say it now."
     if not notify.available("discord"):
         return "Discord isn't connected, so it couldn't be posted."
     notify.post(text)
@@ -85,7 +89,7 @@ def _call(name, args):
         return _ask(args["message"]), False
     if name == "tell_owner":
         return _tell(args["text"].strip(), bool(args.get("aloud"))), False
-    if name not in tools.REGISTRY:
+    if name not in tools.REGISTRY or name in NOT_OFFERED:
         return f"No tool named {name}", True
     # Alerts from tools like set_timer go to Discord: the owner may well not be at home.
     token = notify.channel.set("discord")
@@ -96,9 +100,15 @@ def _call(name, args):
         notify.channel.reset(token)
 
 
+# Not for Claude sessions: a local task starts only on the owner's own say-so (voice, /local in
+# Discord, the terminal), never from another Claude session, local tasks included.
+NOT_OFFERED = {"offer_local_task"}
+
+
 def _tool_list():
     return OWN_TOOLS + [{"name": s["name"], "description": s["description"],
-                         "inputSchema": s["input_schema"]} for s in tools.SCHEMAS]
+                         "inputSchema": s["input_schema"]} for s in tools.SCHEMAS
+                        if s["name"] not in NOT_OFFERED]
 
 
 async def _handle(msg):
