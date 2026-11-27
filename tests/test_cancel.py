@@ -21,6 +21,12 @@ NOT = ["Cancel my alarm.", "Cancel my 7:30 alarm", "Never mind the weather, what
        "Nothing is working", "No, I said Kingston", "Don't text him", "What's the time?",
        "Hey Jarvis", "Jarvis", "Stop by the office tomorrow", "Cancel the meeting",
        "No more music", "It doesn't matter what you think", "Continue", ""]
+# A bare thanks ends it too (the owner asked), even as an answer; not as what a text says.
+THANKS = ["Thank you.", "Thanks", "Thanks, Jarvis.", "Thank you so much.", "Okay, thanks.",
+          "Perfect, thank you.", "Great, thanks Jarvis.", "Cheers.", "That's all, thanks.",
+          "Thanks a lot, sir.", "Got it, thanks.", "Thank you very much."]
+NOT_THANKS = ["Thanks, what's the weather tomorrow?", "Thank you for the reminder, set another",
+              "Text Hyde thanks", "Thanks for nothing", "Tell him thanks", "I think so"]
 # Bare declines answer a question Jarvis asked ("Shall I send it?" "No."); real cancels don't.
 ANSWERS = ["No.", "Nope", "Nothing.", "No, nothing.", "Not now", "No thanks"]
 
@@ -36,6 +42,36 @@ class CancelMatcher(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(voice.is_cancel(text))
                 self.assertFalse(voice.is_cancel(text, answering=True))
+
+    def test_thanks(self):
+        for text in THANKS:
+            with self.subTest(text=text):
+                self.assertTrue(voice.is_cancel(text))
+                self.assertTrue(voice.is_cancel(text, answering=True))
+                self.assertFalse(voice.is_cancel(text, thanks=False))
+        for text in NOT_THANKS:
+            with self.subTest(text=text):
+                self.assertFalse(voice.is_cancel(text))
+
+    def test_thanks_stops_jarvis_talking(self):
+        """Heard by Vosk while Jarvis talks, it's a stop phrase; Whisper's word confirms it."""
+        for heard in ["thank you", "thank jarvis", "okay thank sir", "it yes sir thank you"]:
+            with self.subTest(heard=heard):
+                self.assertIsNotNone(voice._stop_in(heard))
+        self.assertEqual(voice._stop_in("a thank so"), "thank")  # "I think so": it must be loud
+        self.assertTrue(voice._own_stop("thank", "Thanks for asking, sir."))
+        with mock.patch.object(voice.stt, "transcribe", return_value="Thank you."), \
+                mock.patch.object(voice.events, "whisper_heard"):
+            self.assertFalse(voice._is_echo(voice.np.zeros(1600, voice.np.int16), "It's sunny.",
+                                            "thank you"))
+            # For a "stop", Whisper's "Thank you." is no stop word
+            self.assertTrue(voice._is_echo(voice.np.zeros(1600, voice.np.int16), "It's sunny.",
+                                           "stop", loudness=1000))
+            # Quiet: Whisper's "Thank you." may be made up (the listener passes sounds_like)
+            self.assertTrue(voice._is_echo(voice.np.zeros(1600, voice.np.int16), "It's sunny.",
+                                           "thank", loudness=1000, sounds_like=True))
+            self.assertFalse(voice._is_echo(voice.np.zeros(1600, voice.np.int16), "It's sunny.",
+                                            "thank", loudness=5000, sounds_like=True))
 
     def test_answers(self):
         for text in ANSWERS:
@@ -92,6 +128,21 @@ class Answer(unittest.TestCase):
         self.assertIsNone(voice._awaiting_please)
         voice._speak.assert_not_called()
         self.brain.ask.assert_not_called()
+
+    def test_thanks_says_nothing(self):
+        voice._last_reply = "It's two degrees and sunny, sir."
+        answered, turn = self.answer("Thanks, Jarvis.", follow_up=True)
+        self.assertIs(answered, False)
+        self.assertEqual(turn.outcome, "cancelled")
+        voice._speak.assert_not_called()
+        self.brain.ask.assert_not_called()
+
+    def test_thanks_as_a_text_is_sent(self):
+        voice._texting = "Hyde"
+        self.brain.ask.return_value = "Sent."
+        self.answer("Thank you", follow_up=True)
+        self.assertTrue(self.brain.ask.called)
+        self.assertIn('Text Hyde: "Thank you"', self.brain.ask.call_args[0][0])
 
     def test_no_after_a_question_goes_on(self):
         voice._last_reply = "Shall I send it, sir?"

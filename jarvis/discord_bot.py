@@ -13,7 +13,7 @@ import re
 
 import discord
 
-from jarvis import alarms, config, extras, llm, local_task, notify, project, routines
+from jarvis import alarms, config, extras, eyesight, llm, local_task, notify, project, routines
 from jarvis.tools import dnd
 
 log = logging.getLogger(__name__)
@@ -164,6 +164,10 @@ class JarvisBot(discord.Client):
         if (routine := routines.request(text)) is not None:  # goodnight, good morning
             reply = await loop.run_in_executor(None, routines.written, routine)
             log.info("discord jarvis (%s routine, local): %s", routine, reply)
+            await message.channel.send(reply)
+            return
+        if (reply := await loop.run_in_executor(None, eyesight.local_reply, text, "discord")):
+            log.info("discord jarvis (eyesight, local): %s", reply)
             await message.channel.send(reply)
             return
         # Alarms are handled without Claude (jarvis.alarms), as by voice.

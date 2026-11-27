@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 import anthropic
 import httpx2
 
-from jarvis import config, learn, notify, tools
+from jarvis import config, learn, mandarin, notify, tools
 from jarvis.tools.clock import get_time_and_date
 
 log = logging.getLogger(__name__)
@@ -57,12 +57,21 @@ them; "what classes do I have" still gets the summary. Mention other events as u
 "One moment." and nothing else: never say what you need, what you are going to do or why. It \
 is spoken while the tool runs.
 - The words come from speech recognition and may contain misheard words; go with the most \
-likely meaning.""",
+likely meaning.
+- Any Chinese you write is read out by a Mandarin voice, and the rest by your own. Asked what \
+something is in Chinese, or how to say it, always answer with the full sentence "<the English> \
+in Chinese is <the characters>.", in that order, English first: "Neighbour in Chinese is 邻居." \
+or "I am tired in Chinese is 我很累." Never reply with the characters alone, even for a whole \
+phrase, a repeated question or when earlier replies did. Chinese itself is always in simplified \
+characters, with no pinyin, romanization, "pronounced ...", brackets or quotes: the voice says it.""",
     "discord": """You are chatting with the owner in Discord direct messages. Keep replies short \
 and conversational, like a text message. Light Discord markdown (bold, bullet lists) is fine \
-when it helps; no headings.""",
+when it helps; no headings. The owner can't read Chinese characters: whenever you write \
+any, put its pinyin with tone marks beside it, for example 邻居 (línjū).""",
     "terminal": """The owner is typing to you in a terminal on one of their laptops. Reply in \
-plain text, short and direct, with no markdown; short lists one item per line are fine.""",
+plain text, short and direct, with no markdown; short lists one item per line are fine. The \
+owner can't read Chinese characters: whenever you write any, put its pinyin with tone marks \
+beside it, for example 邻居 (línjū).""",
     "claude": """These messages come from another Claude assistant that the owner is using on \
 one of their devices, through your MCP connection, not from the owner directly. Reply in plain \
 text with everything it needs to pass on or act on: complete details (dates, times, names, \
@@ -196,6 +205,8 @@ class Brain:
             notify.channel.reset(token)
             tools.asker.reset(asker)
         learn.log_exchange(self.channel, text, reply, trace["said"], trace["tools"], follow_up)
+        if self.style in ("discord", "terminal") and reply:
+            reply = mandarin.annotate(reply)  # pinyin beside any characters the model left bare
         return reply
 
     def _ask(self, text, follow_up, on_text, timing, on_tool, trace, context):

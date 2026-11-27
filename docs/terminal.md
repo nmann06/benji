@@ -4,6 +4,7 @@
     jarvis -c                                  the window, continuing the last conversation here
     jarvis --mode default                      the window, asking before each tool as usual
     jarvis-grey                                the window in grey, without the big JARVIS letters
+    jarvis attach                              back to a window detached with /tmux (over ssh)
     jarvis what quizzes do I have next week    ask Jarvis something
     jarvis "what's on tomorrow?" -a
 
@@ -21,6 +22,11 @@ remembers your last few questions. Quote a question that has an apostrophe in it
 ## On hyde
 
 Already set up: `~/.bashrc` has the `jarvis` command (open a new terminal, or `source ~/.bashrc`).
+
+Over ssh, the window runs in a tmux session of its own that you never see: type `/tmux` in it
+to detach, and it keeps running on hyde (through a dropped connection too). `jarvis attach`
+gets back to it; with several detached it lists them (folder, when started) to pick one.
+`jarvis --no-tmux` opens a window without it.
 
 ## On the Windows laptop (PowerShell)
 

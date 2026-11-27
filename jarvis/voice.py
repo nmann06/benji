@@ -18,9 +18,8 @@ import numpy as np
 import psutil
 import sounddevice as sd
 
-from jarvis import (alarms, audio, config, events, extras, latency, learn, llm, local_task,
-                    notify, project,
-                    routines, stt, tools, tts)
+from jarvis import (alarms, audio, config, events, extras, eyesight, latency, learn, llm,
+                    local_task, mandarin, notify, project, routines, stt, tools, tts)
 from jarvis.tools import dnd, kasa, spotify
 from jarvis.tools.clock import TZ
 from jarvis.wakeword import WakeWord
@@ -47,15 +46,24 @@ def play(samples, rate=48000):
 
 
 _alert_until = 0.0  # perf_counter time until which a wake is Jarvis hearing its own alert
+# Alerts from other threads, said by the voice loop between conversations so "stop" works
+# on them: only the voice loop can read the mic.
+_alerts = queue.Queue()
 
 
-def say(text, answer=False):
-    """Speak an alert (timer, Claude Code finished) from another thread. answer: it's a reply to
-    something the owner asked (the terminal's `jarvis -a`), so do not disturb doesn't hold it
-    back."""
+def say(text, answer=False, drop_in_dnd=False):
+    """Speak an alert (timer, reminder, Claude Code finished) from another thread. answer: it's
+    a reply to something the owner asked (the terminal's `jarvis -a`), so do not disturb
+    doesn't hold it back. drop_in_dnd: under do not disturb it's dropped, not posted in Discord
+    (eyesight mode's reminder). Once the voice loop is running it's queued for _speak_alerts;
+    before that, it's spoken here, with no listening for stop."""
     global _alert_until
     if dnd.active() and not answer:
-        _post_quietly(text)
+        if not drop_in_dnd:
+            _post_quietly(text)
+        return
+    if _wake is not None:
+        _alerts.put(text)
         return
     with _speaker:
         _alert_until = float("inf")
@@ -208,13 +216,21 @@ _CANCEL = re.compile(_CANCEL_FILLER + r"(?:never ?mind|cancel(?: that| it| this)
                      + _CANCEL_END)
 # These too, unless they answer a question Jarvis just asked ("Shall I send it?" "No.").
 _DECLINE = re.compile(_CANCEL_FILLER + r"(?:no|nope|nothing|not now)" + _CANCEL_END)
+# A bare thanks ends the conversation the same way, with nothing said back (the owner asked).
+# "No thanks" isn't one: it can answer a question, so it's a decline.
+_THANKS = re.compile(_CANCEL_FILLER.replace("no |", "") + r"(?:(?:perfect|great|cool|awesome|nice|lovely|good|"
+                     r"brilliant|got it|alright|all right|that s (?:all|it|great|perfect)) )*"
+                     r"(?:thank you|thanks|thank ya|ta|cheers)"
+                     r"(?: so much| very much| a lot| a bunch| mate| buddy| bud| man)?" + _CANCEL_END)
 
 
-def is_cancel(text, answering=False):
+def is_cancel(text, answering=False, thanks=True):
     """Whether text is only "never mind" or the like. answering: it answers Jarvis's question,
-    so a bare "no" or "nothing" is the answer, not a cancel."""
+    so a bare "no" or "nothing" is the answer, not a cancel. thanks: a bare "thank you" counts
+    (not when it's what a text should say)."""
     words = _words(text)
-    return bool(_CANCEL.fullmatch(words) or (not answering and _DECLINE.fullmatch(words)))
+    return bool(_CANCEL.fullmatch(words) or (not answering and _DECLINE.fullmatch(words))
+                or (thanks and _THANKS.fullmatch(words)))
 
 
 # The Improve page's report buttons, said aloud: "Hey Jarvis, false wake" saves the same report
@@ -295,7 +311,7 @@ class _Sentences:
 
     def add(self, text):
         self._buffer += text
-        *done, self._buffer = re.split(r"(?<=[.!?])\s+|\n+", self._buffer)
+        *done, self._buffer = re.split(r"(?<=[.!?])\s+|(?<=[。！？])|\n+", self._buffer)
         for sentence in done:
             self._put(sentence)
 
@@ -333,10 +349,16 @@ class _Sentences:
 # phrases plus [unk] (anything else). One counts wherever it comes in what Vosk heard: Jarvis's
 # echo runs on into the owner's words ("it yes sir be quiet"), so the whole of it rarely is a
 # stop phrase. Echo of Jarvis saying "stop by the office" is caught below. "Shut up" isn't
-# one (the owner asked).
+# one (the owner asked); "thank you" and "thanks" are (the owner asked). Only "thank you" is
+# in the grammar: each word added gives Vosk somewhere else to put a real "stop" (with
+# "thanks" as well, one of 18 saved real stops was missed; with "thanks a lot", "cheers" and
+# the like, two). Vosk hears "thanks" as "thank sir" or "thank jarvis", so a lone "thank"
+# counts too (_STOP_MATCH).
 STOP_PHRASES = ["stop", "cancel", "stop it", "stop talking", "be quiet", "quiet",
                 "enough", "that's enough", "never mind", "forget it", "jarvis stop", "jarvis cancel",
-                "okay stop", "stop stop"]
+                "okay stop", "stop stop", "thank you"]
+_THANKS_STOPS = ["thank you", "thank"]
+_STOP_MATCH = STOP_PHRASES + ["thank"]
 # Not stops, but in the grammar so Vosk has somewhere else to put them: with only the stop
 # phrases to choose from, an echoed "yes sir" came out as "stop".
 _DECOYS = ["sir", "yes sir", "no sir", "of course sir", "certainly sir", "please"]
@@ -347,14 +369,19 @@ _vosk = None
 ECHO_CHECK_PAD = 0.1
 # Any of these in Whisper's words means the owner did say stop (not "it" from "stop it").
 _STOP_WORDS = {"stop", "cancel", "quiet", "enough", "forget", "nevermind"}
+# And these for a thanks Vosk heard (only then: Whisper makes "Thank you." out of echo, and
+# that mustn't count for a "stop").
+_THANKS_WORDS = {"thank", "thanks"}
 # The words that make a stop phrase one ("stop" in "stop it", not "it"). Jarvis saying one,
 # or a longer word starting with it, is echo: "Cancelled your alarm." came out as "cancel"
 # and Whisper heard "Cancel"; "Stopped, sir." as "stop".
-_STOP_KEYS = _STOP_WORDS | {"never", "mind"}
+_STOP_KEYS = _STOP_WORDS | _THANKS_WORDS | {"never", "mind"}
 # Jarvis's words that its echo turned into a stop word: "so start the" came out as "stop"
 # (Whisper heard "stop them"), "standing", "is tough" and "it stays" as "stop", "overcast" and
 # "two cards" as "cancel". While Jarvis says one, Whisper hearing the stop word isn't enough:
 # it must be loud too (said over "starts at four", a quiet "stop" may need saying again).
+# A thanks always needs it loud: Whisper makes "Thank you." out of quiet echo and noise
+# (Vosk's "it thanks" from echo at loudness 950, a saved clip).
 _SOUNDS_LIKE_STOP = re.compile(r"start\w*|stand\w*|stay\w*|stuff|\w*tough|overcast|forecast|"
                                r"cards?|council\w*|counsel\w*")
 # Loud enough to be the owner, not echo: the loudest 50 ms of the stop phrase (RMS, 16-bit).
@@ -376,7 +403,7 @@ def _stop_recognizer(phrases=None):
     return rec
 
 
-def _stop_in(text, phrases=STOP_PHRASES):
+def _stop_in(text, phrases=_STOP_MATCH):
     """The stop phrase in what Vosk heard, or None."""
     words = text.split()
     for phrase in sorted(phrases, key=len, reverse=True):
@@ -430,17 +457,20 @@ def _loudness(clip):
     return float(np.sqrt((frames ** 2).mean(axis=1)).max()) if len(frames) else 0.0
 
 
-def _is_echo(clip, reply, phrase="stop", loudness=0.0, sounds_like=False):
+def _is_echo(clip, reply, phrase="stop", loudness=0.0, sounds_like=False, mandarin_playing=False):
     """Whether a stop Vosk heard (clip, just the stop phrase) wasn't the owner but Jarvis's own
     voice getting past the canceller, or the room. Whisper hears words far better: it must
     hear a stop word there, or the stop must be louder than echo gets (loudness, LOUD_STOP)
     and not mostly words from reply. sounds_like: Jarvis is saying a word whose echo sounds
-    like a stop word, so even Whisper's stop word needs it loud."""
+    like a stop word, so even Whisper's stop word needs it loud. mandarin_playing: Jarvis is
+    saying Chinese, whose echo English Whisper writes as any English words at all ("Jarvis"
+    too), so they can't be matched to the reply: only a stop word, or "Jarvis" that Vosk heard
+    as well, counts."""
     text = stt.transcribe(clip.astype(np.float32) / 32768)
     events.whisper_heard(text)
     words = _word_list(text)
     loud = loudness >= LOUD_STOP
-    if _STOP_WORDS & set(words):
+    if (_STOP_WORDS | (_THANKS_WORDS if phrase in _THANKS_STOPS else set())) & set(words):
         if sounds_like and not loud:
             log.info("heard a stop, Whisper too (%r), but I was saying something like it and it "
                      "was quiet (%.0f): ignored", text, loudness)
@@ -449,8 +479,11 @@ def _is_echo(clip, reply, phrase="stop", loudness=0.0, sounds_like=False):
     # The owner's "Jarvis, stop": Jarvis doesn't say its own name. Whisper (with "Jarvis" as a
     # hotword) also makes it up out of echo, so Vosk must have heard it too, or it's loud.
     if ("jarvis" in words and "jarvis" not in _word_list(reply)
-            and ("jarvis" in phrase.split() or loud)):
+            and ("jarvis" in phrase.split() or (loud and not mandarin_playing))):
         return False
+    if mandarin_playing:
+        log.info("heard a stop, but Whisper heard %r while I was speaking Mandarin: ignored", text)
+        return True
     if not loud:
         log.info("heard a stop, but Whisper heard %r and it was quiet (%.0f): ignored", text,
                  loudness)
@@ -519,9 +552,10 @@ def _listen_for_stop(mic, stop, done, saying, reply, wake=None):
                     rec, rec_start = _stop_recognizer(), sum(map(len, heard))
                     continue
                 loudness = _loudness(_stop_clip(heard, rec_start, result, phrase, pad=0))
-                sounds_like = any(map(_SOUNDS_LIKE_STOP.fullmatch, _word_list(now)))
+                sounds_like = (phrase in _THANKS_STOPS
+                               or any(map(_SOUNDS_LIKE_STOP.fullmatch, _word_list(now))))
                 if _is_echo(_stop_clip(heard, rec_start, result, phrase), reply(), phrase,
-                            loudness, sounds_like):
+                            loudness, sounds_like, mandarin.has_han(now)):
                     events.stop_event("echo", text, phrase)
                     rec, rec_start = _stop_recognizer(), sum(map(len, heard))
                     continue
@@ -724,7 +758,7 @@ def _answer(mic, brain, utterance, follow_up, turn):
         return _local_task(mic, brain, turn, text, request)
     # Not while an alarm rings, where "cancel" turns it off (jarvis.alarms).
     answering = follow_up and not _texting and _last_reply and "?" in _last_reply
-    if not alarms.ringing() and is_cancel(text, answering):
+    if not alarms.ringing() and is_cancel(text, answering, thanks=not _texting):
         log.info("never mind: nothing to do")
         _texting = _awaiting_please = None
         alarms.drop_pending("voice")  # "Which one?" asked about cancelling alarms
@@ -778,6 +812,15 @@ def _answer(mic, brain, utterance, follow_up, turn):
             turn.outcome = "still waiting for please"
             return True
         # else: woken for something new (or asked enough times): the request is dropped
+    # Eyesight mode (jarvis.eyesight): on, off or its status, never by Claude.
+    if (reply := eyesight.local_reply(text, "voice")) is not None:
+        log.info("eyesight (local): %s", reply)
+        with _speaker:
+            _, stopped = _speak(mic, [reply], timing=turn)
+        mic.clear()
+        _last_reply = turn.reply = reply
+        turn.outcome = "stopped" if stopped else "eyesight (local)"
+        return _answered(stopped)
     # Alarms never go to Claude (jarvis.alarms): set, listed and cancelled here, even in the
     # follow-up window, since only Jarvis is asked about alarms.
     if (reply := alarms.local_reply(text, "voice")) is not None:
@@ -951,8 +994,17 @@ def _local_task(mic, brain, turn, heard, request, name=""):
 
 def _goodnight(mic, turn):
     """Lights off, "Goodnight, sir" and when the alarm is, then do not disturb on. No
-    follow-up window."""
+    follow-up window. The first goodnight with OnQ work due tonight that isn't handed in
+    only says so (routines.homework_hold)."""
     global _last_reply
+    if (held := routines.homework_hold("voice")) is not None:
+        log.info("goodnight held for homework: %s", held)
+        with _speaker:
+            _speak(mic, [held], timing=turn)
+        mic.clear()
+        _last_reply = turn.reply = held
+        turn.outcome = "goodnight held"
+        return False
     reply = routines.goodnight("voice")
     log.info("goodnight (local): %s", reply)
     with _speaker:
@@ -1001,6 +1053,28 @@ def _speak_updates(mic):
     log.info("project says: %s", " ".join(lines))
     with _speaker:
         _, stopped = _speak(mic, lines)
+    _last_reply = " ".join(lines)
+    mic.clear()
+    return stopped
+
+
+def _speak_alerts(mic):
+    """Say the alerts say() queued (reminders, timers), between conversations, stopping if the
+    owner says stop. Returns BARGED_IN if "Hey Jarvis" stopped it."""
+    global _last_reply, _alert_until
+    lines = []
+    while not _alerts.empty():
+        lines.append(_alerts.get_nowait())
+    log.info("alert: %s", " ".join(lines))
+    spotify.duck(True, remote=False)  # music on the owner's phone or laptop plays on
+    try:
+        with _speaker:
+            _, stopped = _speak(mic, lines)
+    finally:
+        spotify.duck(False)
+        _alert_until = time.perf_counter() + 1.0  # the mic's audio lags the speaker a little
+    if stopped:
+        log.info("alert stopped")
     _last_reply = " ".join(lines)
     mic.clear()
     return stopped
@@ -1143,6 +1217,7 @@ def run():
     _stop_recognizer()
     notify.register("voice", say)
     notify.register("voice-answer", lambda text: say(text, answer=True))  # alerts.say(answer=True)
+    notify.register(eyesight.SINK, lambda text: say(text, drop_in_dnd=True))  # never to Discord
     alarms.on_stop.append(routines.alarm_stopped)  # a morning alarm turned off: good morning
     spotify.duck(False)  # music left turned down by a crash comes back up
     # Silent listeners (private/, jarvis/extras.py) need no wake word: they hear every block.
@@ -1157,6 +1232,7 @@ def run():
                 listener.reset()  # the mic was read elsewhere since: what came before doesn't count
             score = wake.wait(mic, interrupt=lambda: (alarms.ringing()
                                                       or routines.pending.is_set()
+                                                      or not _alerts.empty()
                                                       or not project.speech.empty()),
                               # A list, not a generator: every listener must hear every block.
                               also=silent and (lambda block: any([listener.heard(block)
@@ -1180,6 +1256,10 @@ def run():
                     mic.clear()
                     if stopped == BARGED_IN:
                         _barged_in(mic, brain)
+                continue
+            if score is None and not _alerts.empty():
+                if _speak_alerts(mic) == BARGED_IN:
+                    _barged_in(mic, brain)
                 continue
             if score is None:  # a project has something to say
                 if _speak_updates(mic) == BARGED_IN:

@@ -37,6 +37,10 @@ def main():
     alerts.start()  # e.g. "I'm finished in ...": spoken, or posted if voice is off
     from jarvis import alarms
     alarms.start()  # rings even with voice off; Discord can turn it off then
+    from jarvis import eyesight
+    eyesight.start()  # "Eyesight." every 20 minutes while eyesight mode is on
+    from jarvis import prewarm
+    prewarm.start()  # 90 minutes before each alarm, starts the Claude plan's usage window
     from jarvis.tools import timers
     timers.restore()  # timers that were running before a restart
     from jarvis import mcp_server

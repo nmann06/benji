@@ -9,6 +9,10 @@
 - OnQ reminders: assignments not yet submitted and OnQ quizzes, 2 days and 1 day before
   (OnQ calendar events are left out: tests go in the Midterms calendar instead; work that's
   also a Trello card with the same course and due time is left to the todo reminders);
+- last-minute OnQ alerts: assignments and OnQ quizzes 1 hour, 30 minutes and 10 minutes before
+  they're due, each checked on OnQ again just before it goes out, so work handed in (by the
+  owner or, in a group folder, a group member) or a quiz attempt finished stops them. Also
+  said out loud at any hour, unless do not disturb is on;
 - todo reminders: open Trello cards with a due date (not in Done), at TODO_REMIND_TIMES (9 am
   and 5 pm) from the day before they're due (two days for coursework), TODO_REMIND_BEFORE
   (2 hours) before a due with a time, and at those times every day once they're overdue, until
@@ -20,6 +24,8 @@
   Zoho's Drafts for the owner to send;
 - intake (jarvis/intake.py): todos and calendar events picked out of OnQ, email and texts,
   added to Trello and Apple Calendar by themselves, and due dates for todos that need one;
+- syllabus scans (jarvis/syllabus_scan.py): at the start of a semester, each new course's
+  syllabus read for its due dates, which go on the todo list and calendar;
 - the habit tracker's new week (jarvis/tools/tracker.py): once Sunday has begun, its block
   goes in at the top of the sheet, also if the laptop was off at midnight;
 - power alerts: the laptop went on battery, is running low, or was plugged back in;
@@ -44,7 +50,7 @@ from pathlib import Path
 
 import anthropic
 
-from jarvis import alarms, config, extras, intake, job_drafts, notify, project
+from jarvis import alarms, config, extras, intake, job_drafts, notify, project, syllabus_scan
 from jarvis.tools import dnd, gmail, icloud_calendar, onq, sheets, tracker, trello, weather, zoho
 from jarvis.tools.clock import TZ
 
@@ -56,6 +62,8 @@ EMAIL_EVERY = 10 * 60  # seconds between inbox checks
 ONQ_EVERY = 10 * 60  # seconds between OnQ checks; also keeps the OnQ session from lapsing
 ONQ_KINDS = {"assignment", "quiz"}
 ONQ_REMIND_BEFORE = [timedelta(days=2), timedelta(days=1)]
+ONQ_SOON_BEFORE = [timedelta(hours=1), timedelta(minutes=30), timedelta(minutes=10)]
+ONQ_SOON_EVERY = 60  # seconds between looks for those, at check_onq's latest list
 BRIEFING_FILE = config.ROOT / "data" / "briefing.json"
 BRIEFING_LATEST_HOUR = 12  # if Jarvis was off at briefing time, still send it until noon
 MORNING_FROM = 4  # alarms from 4 am to noon are morning alarms: the briefing comes before them
@@ -244,13 +252,27 @@ def check_reminders(state, now):
     _forget_past(sent, now)
 
 
+_onq_seen = {"at": None, "until": None, "items": []}  # check_onq's latest list
+
+
+def onq_items(now, until):
+    """OnQ work due from now until until: check_onq's latest list if it's recent and reaches
+    that far, else asked of OnQ now."""
+    at, reach = _onq_seen["at"], _onq_seen["until"]
+    if at and now - at < timedelta(seconds=2 * ONQ_EVERY) and reach >= until:
+        return [i for i in _onq_seen["items"] if now < i["when"] <= until]
+    return onq.due_items(now, until)
+
+
 def check_onq(state, now):
     sent = state.setdefault("onq_reminded", {})
+    until = now + max(ONQ_REMIND_BEFORE) + timedelta(hours=1)
     try:
-        items = onq.due_items(now, now + max(ONQ_REMIND_BEFORE) + timedelta(hours=1))
+        items = onq.due_items(now, until)
     except onq.LoginNeeded as e:
         log.warning("%s", e)  # onq already posted the login request once
         return
+    _onq_seen.update(at=now, until=until, items=items)
     try:
         cards = [c for c in trello.open_cards() if c["due"]]
     except Exception as e:
@@ -265,6 +287,68 @@ def check_onq(state, now):
         _remind(sent, f"onq:{i['id']}|{i['when'].isoformat()}", i["when"], ONQ_REMIND_BEFORE, now,
                 f"📚 **{i['title']}** ({i['code']}) {what} {_when(i['when'], now)}"
                 + (", not submitted yet" if i["submitted"] is False else ""))
+    _forget_past(sent, now)
+
+
+def work_name(item, channel):
+    """An OnQ item by course and its title's first part, the course code not twice: "ELEC 353
+    Lab 5 Report", "COMM 301 Quiz 2" (from "COMM301 Quiz #2 - November 23-29"). Spoken, the
+    course number is in words."""
+    title = re.split(r"\s+[-–(:]\s*", item["title"])[0].replace("#", "")
+    code = re.compile(re.escape(item["code"]).replace(r"\ ", r"\s?"), re.I)
+    name = f"{item['code']} {code.sub('', title).strip()}".strip()
+    return alarms.course_words(name) if channel == "voice" else name
+
+
+def _in(left):
+    """'in 10 minutes', 'in 1 hour'."""
+    minutes = round(left.total_seconds() / 60)
+    if minutes < 60:
+        return f"in {max(1, minutes)} minute{'s' * (minutes > 1)}"
+    hours = round(minutes / 60)
+    return f"in {hours} hour{'s' * (hours != 1)}"
+
+
+def check_onq_soon(state, now):
+    """Alerts 1 hour, 30 and 10 minutes before OnQ work is due, unless it's been handed in,
+    which is asked of OnQ again right before each. Missed ones (Jarvis was off) come to one,
+    the latest, if the work isn't due yet."""
+    from jarvis.voice import duration_words  # voice imports this module
+
+    sent = state.setdefault("onq_soon", {})
+    written, spoken = [], []
+    for i in _onq_seen["items"]:
+        if i["kind"] not in ONQ_KINDS or i["submitted"] or i["when"] <= now:
+            continue
+        key = f"onq:{i['id']}|{i['when'].isoformat()}"
+        passed = [o for o in ONQ_SOON_BEFORE if i["when"] - o <= now]
+        done = set(sent.get(key, []))
+        if not passed or int(min(passed).total_seconds()) in done:
+            continue
+        sent[key] = sorted(done | {int(o.total_seconds()) for o in passed})
+        try:
+            handed_in = onq.submitted(i)
+        except Exception as e:
+            log.warning("OnQ didn't say if %s is handed in, so it's reminded: %s", i["title"], e)
+            handed_in = None
+        if handed_in:
+            i["submitted"] = True
+            log.info("%s is handed in: no reminder", i["title"])
+            continue
+        quiz = i["kind"] == "quiz"
+        left = i["when"] - now
+        written.append(f"**{i['title']}** ({i['code']}) {'closes' if quiz else 'is due'} "
+                       f"{_in(left)}, at {i['when']:%-I:%M %p}"
+                       + ({False: ", not done yet" if quiz else ", not submitted yet"}.get(handed_in, "")))
+        spoken.append(f"your {work_name(i, 'voice')} {'closes' if quiz else 'is due'} in "
+                      f"{duration_words(left.total_seconds())}"
+                      + ({False: ", and you haven't done it yet" if quiz
+                          else ", and it isn't handed in yet"}.get(handed_in, "")))
+    if written:
+        notify.post("⏰ " + written[0] if len(written) == 1
+                    else "⏰ Due soon on OnQ:\n" + "\n".join(f"- {w}" for w in written))
+        if notify.available("voice") and not dnd.active():
+            notify.send("voice", "Sir, " + "; and ".join(spoken) + ".")
     _forget_past(sent, now)
 
 
@@ -651,10 +735,12 @@ def run():
                                    ("soloist", check_soloist, SOLOIST_EVERY),
                                    ("reminders", check_reminders, REMINDER_EVERY),
                                    ("onq", check_onq, ONQ_EVERY),
+                                   ("onq soon", check_onq_soon, ONQ_SOON_EVERY),
                                    ("todos", check_todos, REMINDER_EVERY),
                                    ("email", check_email, EMAIL_EVERY),
                                    ("job drafts", job_drafts.check, EMAIL_EVERY),
-                                   ("intake", intake.check, intake.EVERY)):
+                                   ("intake", intake.check, intake.EVERY),
+                                   ("syllabus scan", syllabus_scan.check, syllabus_scan.EVERY)):
             if time.monotonic() - last.get(name, 0.0) < every:
                 continue
             last[name] = time.monotonic()

@@ -1,5 +1,7 @@
 """Text-to-speech with Piper. Run: python -m jarvis.tts "Some text" """
 
+import logging
+import math
 import queue
 import sys
 import threading
@@ -9,10 +11,22 @@ import numpy as np
 import sounddevice as sd
 from piper import PiperVoice, SynthesisConfig
 
-from jarvis import config, events
+from jarvis import config, events, mandarin
+
+log = logging.getLogger(__name__)
 
 _voice = None
+_zh_voice, _zh_failed = None, 0.0  # the Mandarin voice, and when it last failed to load
+_zh_lock = threading.Lock()
+ZH_TAIL = 0.5  # seconds of quiet after a reply that ends in Mandarin
 THINKING_AFTER = 0.5  # seconds of silence while waiting before the thinking sound starts
+# Mixed speech: how much quiet is left at each end of a Mandarin run and next to it, and the
+# pause between a run and the English round it.
+EDGE_KEEP = 0.015
+JOIN_GAP = 0.04
+# The usual loudness (RMS of the speaking parts, 0 to 1) of the English voice at volume 1, which
+# Mandarin is matched to when a sentence has no English before it to match.
+ENGLISH_RMS = 0.2
 
 
 def get_voice():
@@ -20,14 +34,114 @@ def get_voice():
     global _voice
     if _voice is None:
         _voice = PiperVoice.load(str(config.PIPER_VOICE))
+        if config.PIPER_VOICE_ZH.exists():  # in the background: English never waits for it
+            threading.Thread(target=get_zh_voice, name="tts-mandarin", daemon=True).start()
     return _voice
+
+
+def get_zh_voice():
+    """The Mandarin voice, loaded on first use (get_voice starts that in the background), or
+    None if it's missing or won't load; English carries on without it."""
+    global _zh_voice, _zh_failed
+    with _zh_lock:
+        if _zh_voice is None and time.monotonic() - _zh_failed > 300:
+            try:
+                voice = PiperVoice.load(str(config.PIPER_VOICE_ZH))
+                voice._chinese_phonemizer = mandarin.Phonemizer()  # g2pW, with tone sandhi
+                list(voice.synthesize("你好", syn_config=SynthesisConfig()))  # warm up
+                _zh_voice = voice
+            except Exception as e:
+                _zh_failed = time.monotonic()
+                log.warning("Mandarin voice unavailable (%s): Chinese is left out of speech", e)
+        return _zh_voice
+
+
+def _active_rms(audio):
+    """RMS of the speaking parts of audio (float, -1 to 1): frames within 20 dB of the loudest."""
+    n = 441
+    frames = audio[:len(audio) // n * n].reshape(-1, n)
+    if not len(frames):
+        return 0.0
+    power = (frames ** 2).mean(axis=1)
+    return float(math.sqrt(power[power >= power.max() / 100].mean()))
+
+
+def _trim(audio, rate, start=True, end=True):
+    """audio (int16) without the near-silence at its ends, bar EDGE_KEEP, faded so it can't click."""
+    mag = np.abs(audio.astype(np.int32))
+    loud = np.flatnonzero(mag > max(mag.max() * 0.02, 1))
+    if not len(loud):
+        return audio
+    keep = int(EDGE_KEEP * rate)
+    a, b = (max(loud[0] - keep, 0) if start else 0), (loud[-1] + keep + 1 if end else len(audio))
+    audio = audio[a:b].astype(np.float32)
+    fade = min(int(0.005 * rate), len(audio) // 2)
+    if fade:
+        ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        if start:
+            audio[:fade] *= ramp
+        if end:
+            audio[-fade:] *= ramp[::-1]
+    return audio.astype(np.int16)
+
+
+def _resample(audio, rate, to):
+    if rate == to:
+        return audio
+    from scipy.signal import resample_poly
+    g = math.gcd(rate, to)
+    out = resample_poly(audio.astype(np.float32), to // g, rate // g)
+    return np.clip(out, -32768, 32767).astype(np.int16)
+
+
+def _audio(text, voice, syn):
+    """The speech for text as int16 arrays at voice's sample rate, as each is ready. English
+    only, that is exactly what Piper makes. With Mandarin in it, each run goes to its own
+    voice, the Mandarin run is matched to the English in loudness, and the dead air at the
+    joins is trimmed so it runs together."""
+    rate = voice.config.sample_rate
+    if not mandarin.has_han(text):
+        for c in voice.synthesize(text, syn_config=syn):
+            yield c.audio_int16_array
+        return
+    runs = mandarin.split(text)
+    zh = get_zh_voice() if any(is_zh for is_zh, _ in runs) else None
+    if zh is None:
+        runs = [r for r in runs if not r[0]]
+    zh_syn = SynthesisConfig(length_scale=config.TTS_ZH_LENGTH_SCALE * config.TTS_LENGTH_SCALE,
+                             volume=config.TTS_VOLUME)
+    reference, spoke = ENGLISH_RMS * config.TTS_VOLUME, False
+    for i, (is_zh, run) in enumerate(runs):
+        try:
+            if is_zh:
+                parts = [c.audio_int16_array for c in zh.synthesize(run, syn_config=zh_syn)]
+            else:
+                parts = [c.audio_int16_array for c in voice.synthesize(run, syn_config=syn)]
+        except Exception:
+            log.exception("couldn't speak %r", run)
+            continue
+        if not parts:
+            continue
+        audio = np.concatenate(parts)
+        if is_zh:
+            audio = _resample(_trim(audio, zh.config.sample_rate), zh.config.sample_rate, rate)
+            if (now := _active_rms(audio / 32768)):
+                gain = min(reference / now, 32000 / max(np.abs(audio.astype(np.int32)).max(), 1))
+                audio = (audio * gain).astype(np.int16)
+        else:
+            reference = _active_rms(audio / 32768) or reference
+            audio = _trim(audio, rate, start=i > 0 and runs[i - 1][0], end=i < len(runs) - 1 and runs[i + 1][0])
+        if spoke and (is_zh or runs[i - 1][0]):
+            audio = np.concatenate([np.zeros(int(JOIN_GAP * rate), dtype=np.int16), audio])
+        spoke = True
+        yield audio
 
 
 def synthesize(text):
     """Return (int16 samples, sample_rate) for text."""
     voice = get_voice()
     syn = SynthesisConfig(length_scale=config.TTS_LENGTH_SCALE, volume=config.TTS_VOLUME)
-    chunks = [c.audio_int16_array for c in voice.synthesize(text, syn_config=syn)]
+    chunks = list(_audio(text, voice, syn))
     audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.int16)
     return audio, voice.config.sample_rate
 
@@ -56,6 +170,7 @@ def speak_all(texts, stop=None, thinking=False, played=None, timing=None):
     """Speak each piece of text as it arrives from texts (any iterable, e.g. sentences still
     being written by Claude), blocking until the last is played or the stop event is set.
     Piper works a sentence at a time, so one sentence plays while the next is synthesized.
+    Chinese characters in a text are spoken by the Mandarin voice (see _audio).
     With thinking, a soft sound plays whenever it has been waiting on texts for a moment (Claude
     thinking, a tool running). If played is a list, each text is added to it as it starts
     playing. timing (a latency.Turn), if given, is told when the first text came in ("text"),
@@ -66,14 +181,19 @@ def speak_all(texts, stop=None, thinking=False, played=None, timing=None):
     chunks = queue.Queue()
 
     def produce():
+        text = ""
         try:
             for text in texts:
                 if timing:
                     timing.mark("text")
-                for c in voice.synthesize(text, syn_config=syn):
+                for audio in _audio(text, voice, syn):
                     if timing:
                         timing.mark("synth")
-                    chunks.put((text, c.audio_int16_array))
+                    chunks.put((text, audio))
+            # A Mandarin word last has none of Piper's trailing quiet, and the room hears it a
+            # little after it's written: without this its end was picked up as the owner's reply.
+            if mandarin.has_han(text) and (runs := mandarin.split(text)) and runs[-1][0]:
+                chunks.put((text, np.zeros(int(ZH_TAIL * voice.config.sample_rate), dtype=np.int16)))
         finally:
             chunks.put(None)
 

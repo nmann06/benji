@@ -68,6 +68,10 @@ SETTINGS = [
       "How often a task gets \"Say please.\" (0 to 1; 0 never)"),
     S("PIPER_VOICE", "Voice", "Voice model", "text", "models/piper/en_GB-alan-medium.onnx",
       "Piper voice file, from ~/jarvis"),
+    S("PIPER_VOICE_ZH", "Voice", "Mandarin voice model", "text", "models/piper/zh_CN-chaowen-medium.onnx",
+      "Piper voice that says Chinese characters in replies, from ~/jarvis; missing, they are left out"),
+    S("TTS_ZH_LENGTH_SCALE", "Voice", "Mandarin speech speed", "float", "1.2",
+      "How slowly Chinese is spoken, on top of the speech speed (over 1 is slower)"),
     S("OUTPUT_DEVICE", "Voice", "Speaker", "text", "",
       "Speaker index or part of its name; empty for the system default (python -m sounddevice lists them)"),
     # Listening
@@ -108,6 +112,14 @@ SETTINGS = [
     S("ALARM_SNOOZE_MINUTES", "Alarms", "Snooze (minutes)", "int", "9", "How long a snooze lasts"),
     S("ALARM_BEFORE_FIRST_EVENT", "Alarms", "Before the first event (minutes)", "int", "30",
       "Jarvis warns if a morning alarm is closer than this to the day's first event (not classes)"),
+    S("CLAUDE_PREWARM", "Alarms", "Start the Claude usage window", "bool", "on",
+      "Before each alarm, send Claude Code one tiny prompt on your plan (not the API) so the "
+      "5-hour usage window is already running when you get up"),
+    S("CLAUDE_PREWARM_MINUTES", "Alarms", "Start it before the alarm (minutes)", "int", "90",
+      "How long before each alarm"),
+    # Eyesight mode
+    S("EYESIGHT_MINUTES", "Eyesight mode", "Remind every (minutes)", "int", "20",
+      'How often eyesight mode (the 20-20-20 rule) says "Eyesight."'),
     # Discord
     S("DISCORD_CHANNEL", "Discord", "Channel", "text", "jarvis",
       "Jarvis answers everything here and posts alerts here"),
@@ -198,13 +210,14 @@ def listing():
 # What each number may be. jarvis.config reads them all when Jarvis starts, and the alarm runs in
 # that process; these also catch nan and inf, which float() accepts.
 RANGES = {
-    "HISTORY_CHARS": (1000, 4000000), "TTS_LENGTH_SCALE": (0.1, 5), "TTS_VOLUME": (0, 4),
+    "HISTORY_CHARS": (1000, 4000000), "TTS_LENGTH_SCALE": (0.1, 5), "TTS_ZH_LENGTH_SCALE": (0.1, 5), "TTS_VOLUME": (0, 4),
     "SAY_PLEASE_RATE": (0, 1), "WAKE_THRESHOLD": (0.01, 1), "SILENCE_SECONDS": (0.1, 10),
     "QUICK_SILENCE_SECONDS": (0.1, 10), "FOLLOW_UP_SECONDS": (0, 60),
     "MAX_UTTERANCE_SECONDS": (1, 120), "SPEECH_THRESHOLD": (0.01, 1), "WHISPER_THREADS": (1, 64),
     "ALARM_RING_MINUTES": (1, 240), "ALARM_RAMP_MINUTES": (0.1, 240),
     "ALARM_START_VOLUME": (0, 100), "ALARM_MIN_VOLUME": (0, 100), "ALARM_SNOOZE_MINUTES": (1, 120),
     "ALARM_BEFORE_FIRST_EVENT": (0, 240), "BRIEFING_BEFORE_ALARM": (0, 240),
+    "CLAUDE_PREWARM_MINUTES": (1, 600), "EYESIGHT_MINUTES": (1, 240),
     "SPOTIFY_REMOTE_DUCK": (0, 1),
     "MCP_PORT": (1024, 65535), "PANEL_PORT": (1024, 65535), **_EXTRA.get("ranges", {}),
 }

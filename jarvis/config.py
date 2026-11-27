@@ -96,6 +96,11 @@ KASA_USER = os.getenv("KASA_USER", "")
 KASA_PASSWORD = os.getenv("KASA_PASSWORD", "")
 
 PIPER_VOICE = ROOT / os.getenv("PIPER_VOICE", "models/piper/en_GB-alan-medium.onnx")
+# The Mandarin voice (Piper, pinyin) that says any Chinese characters in a reply, and the g2pW
+# folder it reads pronunciations from. Missing: the characters are left out of speech.
+PIPER_VOICE_ZH = ROOT / os.getenv("PIPER_VOICE_ZH", "models/piper/zh_CN-chaowen-medium.onnx")
+G2PW_DIR = ROOT / os.getenv("G2PW_DIR", "models/g2pW")
+TTS_ZH_LENGTH_SCALE = float(os.getenv("TTS_ZH_LENGTH_SCALE", "1.2"))  # Mandarin is slower: >1 slower
 # Small Vosk model that listens only for "stop"/"cancel" while Jarvis is talking.
 VOSK_MODEL = ROOT / os.getenv("VOSK_MODEL", "models/vosk-model-small-en-us-0.15")
 SAVE_STOP_AUDIO = os.getenv("SAVE_STOP_AUDIO", "") == "1"  # debugging: keep what it heard in data/
@@ -113,8 +118,14 @@ ALARM_RAMP_MINUTES = float(os.getenv("ALARM_RAMP_MINUTES", "15"))  # quiet to fu
 ALARM_START_VOLUME = float(os.getenv("ALARM_START_VOLUME", "10"))  # percent of full, at first
 ALARM_MIN_VOLUME = int(os.getenv("ALARM_MIN_VOLUME", "60"))  # speaker raised to this if lower
 ALARM_SNOOZE_MINUTES = int(os.getenv("ALARM_SNOOZE_MINUTES", "9"))
+# Eyesight mode (jarvis/eyesight.py): says "Eyesight." this often, minutes, once turned on
+EYESIGHT_MINUTES = int(os.getenv("EYESIGHT_MINUTES", "20"))
 # A morning alarm should go off at least this long before the day's first event (not classes)
 ALARM_BEFORE_FIRST_EVENT = int(os.getenv("ALARM_BEFORE_FIRST_EVENT", "30"))
+# Before every alarm, one tiny prompt through Claude Code starts the Claude plan's 5-hour usage
+# window (jarvis/prewarm.py), so it runs out sooner after the owner is up
+CLAUDE_PREWARM = os.getenv("CLAUDE_PREWARM", "on") == "on"
+CLAUDE_PREWARM_MINUTES = int(os.getenv("CLAUDE_PREWARM_MINUTES", "90"))
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "large-v3-turbo")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cuda")  # "cuda" or "cpu"
 WHISPER_THREADS = int(os.getenv("WHISPER_THREADS", "4"))

@@ -2,7 +2,7 @@
 
 - Goals: the daily goals (with which ones Jarvis ticks by itself), the weekly goals with a
   target count, and the settings (target accuracy, up-by and bed-by times, phone screen time
-  limit). Editing it changes the goals from the next week's block on.
+  limit). Editing it changes the goals from the next week's block on (weights: see below).
 - Tracker: one block per week (Sunday to Saturday), the current week at the top. A block has
   a checkbox per goal per day (daily goals, then weekly goals under their own heading, whose
   count is the days ticked), each day's score (daily goals only, coloured like the calendars
@@ -12,7 +12,9 @@
   red through yellow to green at the target, with the score in the cell's note when hovered
   over (notes are written by Jarvis: after its own ticks, and by check every minute for
   ticks made by hand). Everything else is a formula, so ticks made in the sheet by hand
-  count too.
+  count too. A goal's weight (first column) can be changed by hand in a block, and the next
+  weeks keep it: a new block takes each goal's weight from the newest earlier block with a goal
+  of that name, and the Goals tab's only for goals new to the blocks.
 - Monthly: each month's accuracy (the average of the weeks whose Sunday is in it) against
   the target, also formulas.
 
@@ -55,21 +57,38 @@ EVENING_FROM = 18  # a goodnight from 6 pm on can tick the bed-by goal
 MORNING_FROM, MORNING_UNTIL = 4, 12  # a morning alarm goes off in these hours
 DEFAULTS = {"target": 0.8, "up_by": time(8, 45), "bed_by": time(0, 30), "screen_hours": 2.0}
 
-# Labels in column A that mark a block's rows; Jarvis finds blocks and rows by them.
+# Labels in the name column that mark a block's rows; Jarvis finds blocks and rows by them
+# (a block's title is in its first column, where its merged cell starts).
 TITLE, HEADER, WEEKLY_HEADER = "Week of", "Daily goals", "Weekly goals"
 DAY_ROW, SCREEN_ROW, ACCURACY_ROW = "Day score", "Phone screen time (h)", "Week accuracy"
-# Columns of a block (0-based): goal names, Sun..Sat, then done (a daily goal's share of days,
-# a weekly goal's count), a weekly goal's target and score. Then hidden ones Jarvis keeps notes
-# in: which daily goal it ticks by itself, and the week's Sunday on the accuracy row (META, for
-# the Monthly formulas); the days' dates on the day score row (DATES..+6, for the calendars).
-NAME, SUN, DONE, TARGET, SCORE = 0, 1, 8, 9, 10
+# Columns of a block (0-based): each goal's weight, its name, Sun..Sat, then done (a daily
+# goal's share of days, a weekly goal's count), a weekly goal's target and score. Then hidden
+# ones Jarvis keeps notes in: which daily goal it ticks by itself, and the week's Sunday on the
+# accuracy row (META, for the Monthly formulas); the days' dates on the day score row
+# (DATES..+6, for the calendars).
+WEIGHT, NAME, SUN, DONE, TARGET, SCORE = 0, 1, 2, 9, 10, 11
 COUNT = DONE
-META, DATES = 11, 12
-WIDTH = DATES + 7  # a block's columns, A to S; new weeks shift only these down
-CAL = WIDTH + 1  # the calendars' Sun..Sat columns, U to AA (T is a gap)
-CAL_TARGET = (1, CAL + 6)  # AA1: the target the heatmap colours go by (from Goals)
-# The Goals tab's columns: daily goal + who ticks it; weekly goal + target; setting + value.
-G_DAILY, G_ROLE, G_WEEKLY, G_TARGET, G_SETTING, G_VALUE = 0, 1, 3, 4, 6, 7
+META, DATES = 12, 13
+WIDTH = DATES + 7  # a block's columns, A to T; new weeks shift only these down
+CAL = WIDTH + 1  # the calendars' Sun..Sat columns, V to AB (U is a gap)
+CAL_TARGET = (1, CAL + 6)  # AB1: the target the heatmap colours go by (from Goals)
+# A goal's weight: 2 counts as normal, 1 as half, 3 as one and a half (weight / 2); blank = 2.
+DEFAULT_WEIGHT = 2
+# Numbered daily goals ("study lecture 1" ... "study lecture 5") are a series, and a daily goal
+# "extra lectures" under them is a row of numbers: lectures done past the last one. Each adds
+# half the series' average weight to its day's score (past 100%, like a weekly goal's excess).
+SERIES, EXTRA = "series", "extra"  # their marks in the hidden META column
+EXTRA_NAME = re.compile(r"extra ([a-z]+?)s?")  # "extra lectures" -> lecture
+SERIES_NAME = r"(?:.* )?{word} (\d+)"  # "study lecture 3", for word = lecture
+# A daily goal of weight 0 is a bonus: not part of what its day is out of, but ticking it adds
+# its bonus (BONUS unless the Goals tab says) to the day's score, as a share of the whole day.
+# A block keeps a bonus goal's amount in the goal's (hidden) DATES cell. Weekly goals of
+# weight 0 just count for nothing: no bonus there.
+BONUS = 0.05
+# The Goals tab's columns: weight + daily goal + who ticks it + bonus; weight + weekly goal +
+# target; setting + value.
+G_DW, G_DAILY, G_ROLE, G_BONUS = 0, 1, 2, 3
+G_WW, G_WEEKLY, G_TARGET, G_SETTING, G_VALUE = 5, 6, 7, 9, 10
 ROLES = {"bed": "goodnight", "wake": "morning alarm", "screen": "screen time"}  # key -> Goals text
 SETTINGS = [("Target accuracy", "target"), ("Up by", "up_by"), ("Bed by", "bed_by"),
             ("Phone screen time limit (hours)", "screen_hours")]
@@ -221,17 +240,35 @@ def _role(text):
     return "screen" if "screen" in text else ""
 
 
+def weight(value):
+    """A goal's weight from its cell: any number from 0 up; blank (or anything else) is 2."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return value if ok else DEFAULT_WEIGHT
+
+
+def bonus(goal_weight, value):
+    """A daily goal's bonus: for one of weight 0, its Bonus cell (5% or 0.05 alike), or BONUS
+    if that's blank; 0 for any other goal."""
+    if goal_weight != 0:
+        return 0
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    return (value / 100 if value > 1 else value) if ok else BONUS
+
+
 def parse_goals(grid):
-    """The Goals tab -> {"daily": [(name, role)], "weekly": [(name, target)], and the
-    settings}. Blank rows are skipped, so goals can be added anywhere in a column."""
+    """The Goals tab -> {"daily": [(name, role, weight, bonus)], "weekly": [(name, target,
+    weight)], and the settings}. Blank rows are skipped, so goals can be added anywhere in a
+    column."""
     goals = {"daily": [], "weekly": [], **DEFAULTS}
     for n in range(2, len(grid) + 1):
         if name := str(_at(grid, n, G_DAILY)).strip():
-            goals["daily"].append((name, _role(_at(grid, n, G_ROLE))))
+            w = weight(_at(grid, n, G_DW))
+            goals["daily"].append((name, _role(_at(grid, n, G_ROLE)), w,
+                                   bonus(w, _at(grid, n, G_BONUS))))
         target = _at(grid, n, G_TARGET)
         if (name := str(_at(grid, n, G_WEEKLY)).strip()) and isinstance(target, (int, float)) \
                 and target > 0:
-            goals["weekly"].append((name, target))
+            goals["weekly"].append((name, target, weight(_at(grid, n, G_WW))))
         label, value = str(_at(grid, n, G_SETTING)).lower(), _at(grid, n, G_VALUE)
         if value == "":
             continue
@@ -254,18 +291,19 @@ def goals():
 
 def blocks(grid):
     """The week blocks in the Tracker tab, wherever they are: dicts with "sunday", "header"
-    (its row), "daily" ([{"name", "row", "role"}]) and "weekly" ([{"name", "row"}]), and the
+    (its row), "daily" ([{"name", "row", "role", "weight", "bonus"}]) and "weekly" ([{"name", "row",
+    "weight"}]), "extra" (the extra lectures row: {"name", "row", "word"}, or None), and the
     "day", "screen" and "accuracy" rows (None if missing). Rows are 1-based."""
     found = []
     for n in range(1, len(grid) + 1):
         if _at(grid, n, NAME) != HEADER or not isinstance(_at(grid, n, SUN), (int, float)):
             continue
         block = {"sunday": _from_serial(_at(grid, n, SUN)), "header": n, "daily": [],
-                 "weekly": [], "day": None, "screen": None, "accuracy": None}
+                 "weekly": [], "extra": None, "day": None, "screen": None, "accuracy": None}
         section = "daily"
         for m in range(n + 1, len(grid) + 1):
             label = str(_at(grid, m, NAME)).strip()
-            if label == HEADER or label.startswith(TITLE):
+            if label == HEADER or str(_at(grid, m, 0)).startswith(TITLE):
                 break  # the next block: this one's bottom rows were deleted
             if label == WEEKLY_HEADER:
                 section = "weekly"
@@ -276,10 +314,18 @@ def blocks(grid):
             elif label == ACCURACY_ROW:
                 block["accuracy"] = m
                 break
+            elif label and section == "daily" and _at(grid, m, META) == EXTRA:
+                block["extra"] = {"name": label, "row": m,
+                                  "word": EXTRA_NAME.fullmatch(_norm(label)).group(1)}
             elif label and section == "daily":
-                block["daily"].append({"name": label, "row": m, "role": str(_at(grid, m, META))})
+                extra = _at(grid, m, DATES)
+                block["daily"].append({"name": label, "row": m, "role": str(_at(grid, m, META)),
+                                       "weight": weight(_at(grid, m, WEIGHT)),
+                                       "bonus": extra if isinstance(extra, (int, float))
+                                       and not isinstance(extra, bool) else 0})
             elif label and section == "weekly":
-                block["weekly"].append({"name": label, "row": m})
+                block["weekly"].append({"name": label, "row": m,
+                                        "weight": weight(_at(grid, m, WEIGHT))})
         found.append(block)
     return found
 
@@ -289,9 +335,75 @@ def _block(grid, day):
     return next((b for b in blocks(grid) if b["sunday"] == sunday), None)
 
 
+def _weights(top, last):
+    """The weights of rows top..last as an array for SUMPRODUCT: a blank (or non-number) is 2,
+    and the extra row (numbers, not a goal) 0."""
+    rows, marks = (f"${_col(c)}${top}:${_col(c)}${last}" for c in (WEIGHT, META))
+    return f'IF({marks}="{EXTRA}",0,IF(ISNUMBER({rows}),{rows},{DEFAULT_WEIGHT}))'
+
+
+def _roles(daily):
+    """What goes in each daily goal's hidden META cell: its role (bed, wake, screen), or
+    series / extra for numbered goals and the extra row that follows them."""
+    names = [_norm(goal[0]) for goal in daily]
+    out = []
+    for (name, role, *_), normed in zip(daily, names):
+        extra = EXTRA_NAME.fullmatch(normed)
+        if extra and any(re.fullmatch(SERIES_NAME.format(word=extra.group(1)), n) for n in names):
+            out.append(EXTRA)
+        elif role:
+            out.append(role)
+        else:
+            words = {e.group(1) for n in names if (e := EXTRA_NAME.fullmatch(n))}
+            out.append(SERIES if any(re.fullmatch(SERIES_NAME.format(word=w), normed)
+                                     for w in words) else "")
+    return out
+
+
+def _bonuses(top, last):
+    """Bonus goals' amounts (their hidden DATES cells) as an array, 0 for the other rows."""
+    cells = f"${_col(DATES)}${top}:${_col(DATES)}${last}"
+    return f"IF(ISNUMBER({cells}),{cells},0)"
+
+
+def _per_extra(top, last):
+    """What one extra lecture is worth: half the series' average weight."""
+    w, marks = (f"${_col(c)}${top}:${_col(c)}${last}" for c in (WEIGHT, META))
+    return (f'SUMPRODUCT(--({marks}="{SERIES}"),IF(ISNUMBER({w}),{w},{DEFAULT_WEIGHT}))'
+            f'/COUNTIF({marks},"{SERIES}")/2')
+
+
+def day_scores(first, top, last, extra, w_top, w_last):
+    """The day score formulas, Sun..Sat, of a block whose title is on row first, daily goals
+    on rows top..last (extra: the extra lectures row, or None) and weekly ones on rows
+    w_top..w_last (w_last None: none). Out of the daily goals' weights; on top of the daily
+    goals ticked come the extra lectures, ticked bonus goals (their share of the whole day)
+    and ticked weekly goals (their weight each), so a day with everything done passes 100%.
+    Blank until the day comes."""
+    weights, bonuses = _weights(top, last), _bonuses(top, last)
+    out = []
+    for d in range(7):
+        column = f"{_a1(top, SUN + d)}:{_a1(last, SUN + d)}"
+        when = f"{_col(SUN + d)}${first + 1}"  # the day's date in the heading
+        on_top = f"+N({_a1(extra, SUN + d)})*{_per_extra(top, last)}" if extra else ""
+        on_top += f"+SUMPRODUCT({bonuses},--({column}=TRUE))*SUMPRODUCT({weights})"
+        if w_last is not None:
+            ticks = f"{_a1(w_top, SUN + d)}:{_a1(w_last, SUN + d)}"
+            on_top += f"+SUMPRODUCT({_weights(w_top, w_last)},--({ticks}=TRUE))"
+        out.append(f'=IF({when}>TODAY(),"",IFERROR((SUMPRODUCT({weights},--({column}=TRUE))'
+                   f'{on_top})/SUMPRODUCT({weights}),""))')
+    return out
+
+
 def block_values(sunday, goals, first):
     """The cells of a new block whose title is on row first: a list of rows of values
-    (formulas as text, checkboxes as False), WIDTH wide."""
+    (formulas as text, checkboxes as False), WIDTH wide.
+
+    Day score: see day_scores (ticks on top of the daily goals count, past 100%). Week
+    accuracy = the weighted average of every goal's score: a daily goal's days done / 7, a
+    weekly goal's min(r, 1) + max(r - 1, 0) / 2, plus the week's extra lectures' credit (each
+    half the series' average weight, / 7 like a day of a daily goal) and each bonus goal's
+    bonus x the daily goals' total weight x its days done / 7."""
     daily, weekly = goals["daily"], goals["weekly"]
     top = first + 2  # the first daily goal's row
     last = top + max(len(daily), 1) - 1
@@ -300,39 +412,50 @@ def block_values(sunday, goals, first):
     dates = [_serial(sunday + timedelta(days=d)) for d in range(7)]
     blank = lambda: [""] * WIDTH  # noqa: E731
     rows = [blank(), blank()]
-    rows[0][NAME] = title(sunday)
-    rows[1][NAME:DONE + 1] = [HEADER, *dates, "Done"]
+    rows[0][0] = title(sunday)  # where the merged title cell starts
+    rows[1][WEIGHT:DONE + 1] = ["Weight", HEADER, *dates, "Done"]
+    roles = _roles(daily)
+    extra = next((top + i for i, r in enumerate(roles) if r == EXTRA), None)
     for i in range(max(len(daily), 1)):
         row, n = blank(), top + i
+        if i < len(daily) and roles[i] == EXTRA:  # a number a day; its count this week
+            row[NAME], row[DONE] = daily[i][0], f"=SUM({_a1(n, SUN)}:{_a1(n, SUN + 6)})"
+        elif i < len(daily):
+            name, _, w, extra_share = daily[i]
+            row[WEIGHT:DONE + 1] = [w, name, *[False] * 7,
+                                    f"=COUNTIF({_a1(n, SUN)}:{_a1(n, SUN + 6)},TRUE)/7"]
+            if extra_share:
+                row[DATES] = extra_share  # a bonus goal's amount
         if i < len(daily):
-            name, role = daily[i]
-            row[NAME:DONE + 1] = [name, *[False] * 7, f"=COUNTIF({_a1(n, SUN)}:{_a1(n, SUN + 6)},TRUE)/7"]
-            row[META] = role
+            row[META] = roles[i]
         rows.append(row)
     rows.append(blank())
-    rows[-1][NAME:SCORE + 1] = [WEEKLY_HEADER, *dates, "Count", "Target", "Score"]
-    for i, (name, target) in enumerate(weekly):
+    rows[-1][WEIGHT:SCORE + 1] = ["Weight", WEEKLY_HEADER, *dates, "Count", "Target", "Score"]
+    for i, (name, target, w) in enumerate(weekly):
         row, n = blank(), w_top + i
         count, goal = _a1(n, COUNT), _a1(n, TARGET)
-        row[NAME:SCORE + 1] = [name, *[False] * 7,
-                               f"=COUNTIF({_a1(n, SUN)}:{_a1(n, SUN + 6)},TRUE)", target,
-                               f"=IF({goal}>0,MIN({count}/{goal},1)+MAX({count}/{goal}-1,0)/2,\"\")"]
+        row[WEIGHT:SCORE + 1] = [w, name, *[False] * 7,
+                                 f"=COUNTIF({_a1(n, SUN)}:{_a1(n, SUN + 6)},TRUE)", target,
+                                 f"=IF({goal}>0,MIN({count}/{goal},1)+MAX({count}/{goal}-1,0)/2,\"\")"]
         rows.append(row)
     day, screen, accuracy = blank(), blank(), blank()
     day[NAME] = DAY_ROW
-    names = f"$A${top}:$A${last}"
-    for d in range(7):
-        column = f"{_a1(top, SUN + d)}:{_a1(last, SUN + d)}"
-        day[SUN + d] = f"=IFERROR(COUNTIF({column},TRUE)/COUNTA({names}),\"\")"
+    weights, bonuses = _weights(top, last), _bonuses(top, last)
+    lectures = lambda count: f"+N({count})*{_per_extra(top, last)}"  # noqa: E731
+    day[SUN:SUN + 7] = day_scores(first, top, last, extra, w_top, w_last if weekly else None)
     day[DATES:DATES + 7] = dates
     screen[NAME] = SCREEN_ROW
-    sums, counts = [f"SUM({_a1(top, DONE)}:{_a1(last, DONE)})"], [f"COUNT({_a1(top, DONE)}:{_a1(last, DONE)})"]
+    done = f"{_a1(top, DONE)}:{_a1(last, DONE)}"
+    sums, totals = [f"SUMPRODUCT({weights},{done})"], [f"SUMPRODUCT({weights})"]
+    if extra:
+        sums.append(lectures(_a1(extra, DONE))[1:] + "/7")
+    sums.append(f"SUMPRODUCT({bonuses},{done})*SUMPRODUCT({weights})")  # days ticked / 7 each
     if weekly:
-        scores = f"{_a1(w_top, SCORE)}:{_a1(w_last, SCORE)}"
-        sums.append(f"SUM({scores})")
-        counts.append(f"COUNT({scores})")
+        w_weights, scores = _weights(w_top, w_last), f"{_a1(w_top, SCORE)}:{_a1(w_last, SCORE)}"
+        sums.append(f"SUMPRODUCT({w_weights},{scores})")
+        totals.append(f"SUMPRODUCT({w_weights})")
     accuracy[NAME:SUN + 3] = [ACCURACY_ROW,
-                              f"=IFERROR(({'+'.join(sums)})/({'+'.join(counts)}),\"\")",
+                              f"=IFERROR(({'+'.join(sums)})/({'+'.join(totals)}),\"\")",
                               "Target", goals["target"]]
     accuracy[META] = _serial(sunday)
     return rows + [day, screen, accuracy, blank()]  # a blank row between weeks
@@ -369,7 +492,7 @@ def _border(color=GRID, style="SOLID"):
 
 def _gradient(rng):
     """A conditional format rule colouring rng's numbers red at 0, yellow at half the target
-    and green from the target (AA1) up; text (an empty score) stays as it is."""
+    and green from the target (AB1) up; text (an empty score) stays as it is."""
     target = f"${_col(CAL_TARGET[1])}${CAL_TARGET[0]}"
     points = [{"type": "NUMBER", "value": v, "color": c}
               for v, c in zip(("0", f"={target}/2", f"={target}"), HEAT)]
@@ -416,8 +539,19 @@ def block_requests(tab_id, sunday, goals, first):
     daily0, daily1 = r0 + 2, at[WEEKLY_HEADER]  # daily goal rows (end exclusive)
     weekly0, weekly1 = at[WEEKLY_HEADER] + 1, at[DAY_ROW]
     day0 = at[DAY_ROW]
+    extras = [r0 + i for i, row in enumerate(values) if row[META] == EXTRA]
     rng = lambda a, b, c0=0, c1=DONE + 1: _range(tab_id, a, b, c0, c1)  # noqa: E731
     centre = {"horizontalAlignment": "CENTER"}
+    whole = lambda r: (f"=OR(ISBLANK({_a1(r + 1, SUN)}),AND(ISNUMBER({_a1(r + 1, SUN)}),"  # noqa: E731
+                       f"{_a1(r + 1, SUN)}>=0,INT({_a1(r + 1, SUN)})={_a1(r + 1, SUN)}))")
+    extra_rows = [request for r in extras for request in (  # numbers, not checkboxes
+        {"setDataValidation": {"range": rng(r, r + 1, SUN, SUN + 7), "rule": {
+            "condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": whole(r)}]},
+            "inputMessage": "Lectures done past the last one that day (blank = 0)",
+            "strict": True}}},
+        {"setDataValidation": {"range": rng(r, r + 1, WEIGHT, WEIGHT + 1)}},
+        _fmt(rng(r, r + 1, SUN, DONE + 1), numberFormat=_number("0"),
+             textFormat={"italic": True}))]
     return [
         *_insert(tab_id, r0, len(values), 0, WIDTH, values),
         {"mergeCells": {"range": rng(r0, r0 + 1, 0, SCORE + 1), "mergeType": "MERGE_ALL"}},
@@ -435,16 +569,27 @@ def block_requests(tab_id, sunday, goals, first):
         _fmt(rng(daily0, daily1, DONE, DONE + 1), numberFormat=_number("0%"),
              textFormat={"foregroundColor": GREY}),
         _fmt(rng(weekly0, weekly1, SCORE, SCORE + 1), numberFormat=_number("0.0%")),
-        {"setDataValidation": {"range": rng(daily0, daily1, SUN, SUN + 7),
-                               "rule": {"condition": {"type": "BOOLEAN"}}}},
+        # checkboxes (not on the extra row: setting them would write FALSE in its cells)
+        *[{"setDataValidation": {"range": rng(a, b, SUN, SUN + 7),
+                                 "rule": {"condition": {"type": "BOOLEAN"}}}}
+          for a, b in zip([daily0] + [r + 1 for r in extras], extras + [daily1]) if a < b],
         {"setDataValidation": {"range": rng(weekly0, weekly1, SUN, SUN + 7),
                                "rule": {"condition": {"type": "BOOLEAN"}}}},
+        # weights: narrow, centred, any number from 0 up
+        *[_fmt(rng(a, b, WEIGHT, WEIGHT + 1), horizontalAlignment="CENTER",
+               textFormat={"fontSize": 9, "foregroundColor": GREY})
+          for a, b in ((daily0, daily1), (weekly0, weekly1))],
+        *[{"setDataValidation": {"range": rng(a, b, WEIGHT, WEIGHT + 1), "rule": {
+            "condition": {"type": "NUMBER_GREATER_THAN_EQ", "values": [{"userEnteredValue": "0"}]},
+            "inputMessage": "Weight: 2 = normal, 1 = half, 3 = one and a half; blank = 2",
+            "strict": True}}} for a, b in ((daily0, daily1), (weekly0, weekly1))],
+        *extra_rows,
         # day score (daily goals only), screen time, accuracy
         _fmt(rng(day0, day0 + 1), textFormat={"bold": True}, numberFormat=_number("0%"), **centre),
         _fmt(rng(day0 + 1, day0 + 2), numberFormat=_number("0.0"), **centre,
              textFormat={"italic": True, "foregroundColor": GREY}),
         *[_fmt(rng(r, r + 1, NAME, NAME + 1), horizontalAlignment="LEFT") for r in (day0, day0 + 1)],
-        _fmt(rng(day0 + 2, day0 + 3, 0, 1), textFormat={"bold": True, "fontSize": 11}),
+        _fmt(rng(day0 + 2, day0 + 3, NAME, NAME + 1), textFormat={"bold": True, "fontSize": 11}),
         _fmt(rng(day0 + 2, day0 + 3, SUN, SUN + 1), numberFormat=_number("0.0%"),
              textFormat={"bold": True, "fontSize": 11}, **centre),
         _fmt(rng(day0 + 2, day0 + 3, SUN + 1, SUN + 2), horizontalAlignment="RIGHT",
@@ -455,7 +600,7 @@ def block_requests(tab_id, sunday, goals, first):
         _box(rng(daily1, weekly1, 0, SCORE + 1)),
         _box(rng(day0, day0 + 2)),
         {"updateBorders": {"range": rng(day0, day0 + 1), "top": _border(GREY, "SOLID_MEDIUM")}},
-        # the day scores' heatmap; older blocks' rules move down with their rows
+        # the day scores' heatmap (ensure_week then puts every block's back: tracker_rules)
         {"addConditionalFormatRule": {"index": 0, "rule": _gradient(rng(day0, day0 + 1, SUN, SUN + 7))}},
     ]
 
@@ -535,14 +680,36 @@ def _calendar_cells(cal):
 
 
 def day_note(day, block, grid):
-    """The hover note for a calendar day: "Sun Nov 15: 64% (7/11)" from the block's daily
-    goals, or "" when no block has the day."""
+    """The hover note for a calendar day: "Sun Nov 15: 82% (7 of 15 goals, +gym, +5% bonus)",
+    the day's weighted score (as its day score row works it out: daily goals, with weekly ones
+    ticked that day and bonuses on top), or "" when no block has the day."""
     if block is None or not block["daily"]:
         return ""
     column = SUN + (day - block["sunday"]).days
-    done = sum(_at(grid, g["row"], column) is True for g in block["daily"])
-    total = len(block["daily"])
-    return f"{day:%a %b} {day.day}: {done / total:.0%} ({done}/{total})"
+    ticked = [g for g in block["daily"] if _at(grid, g["row"], column) is True]
+    total = sum(g["weight"] for g in block["daily"])
+    extra = sum(g.get("bonus", 0) for g in ticked)  # bonus goals: on top, not counted in
+    weekly = [g for g in block["weekly"] if g["weight"] and _at(grid, g["row"], column) is True]
+    score = (sum(g["weight"] for g in ticked + weekly) + extra_credit(block, grid, column)) \
+        / total + extra if total else 0
+    goals = [g for g in block["daily"] if not g.get("bonus")]
+    done = sum(1 for g in ticked if not g.get("bonus"))
+    return (f"{day:%a %b} {day.day}: {score:.0%} ({done} of {len(goals)} goals"
+            + "".join(f", +{g['name']}" for g in weekly)
+            + (f", +{extra:.0%} bonus" if extra else "") + ")")
+
+
+def extras(block, grid, column):
+    """The extra lectures written in for a day (the block's extra row), 0 if none."""
+    value = _at(grid, block["extra"]["row"], column) if block.get("extra") else ""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def extra_credit(block, grid, column):
+    """What a day's extra lectures add to its day score's numerator: half the series' average
+    weight each, as the day score formula has it."""
+    series = [g["weight"] for g in block["daily"] if g["role"] == SERIES]
+    return extras(block, grid, column) * sum(series) / len(series) / 2 if series else 0
 
 
 def _notes(tab, row0, row1, col0, col1):
@@ -594,12 +761,13 @@ def _notes_later(*days):
 
 def month_requests(tab_id, month, row):
     """Put a Monthly row in for month (its 1st) at row (1-based), rows below moving down."""
-    r0, a, meta = row - 1, f"$A{row}", f"{_tab(TRACKER)}!${_col(META)}:${_col(META)}"
-    within = (f"{_tab(TRACKER)}!$A:$A,\"{ACCURACY_ROW}\","
+    column = lambda c: f"{_tab(TRACKER)}!${_col(c)}:${_col(c)}"  # noqa: E731
+    r0, a, meta = row - 1, f"$A{row}", column(META)
+    within = (f"{column(NAME)},\"{ACCURACY_ROW}\","
               f"{meta},\">=\"&{a},{meta},\"<\"&EDATE({a},1)")
     values = [_serial(month),
-              f"=IFERROR(AVERAGEIFS({_tab(TRACKER)}!$B:$B,{within}),\"\")",
-              f"=IFERROR(AVERAGEIFS({_tab(TRACKER)}!$D:$D,{within}),\"\")",
+              f"=IFERROR(AVERAGEIFS({column(SUN)},{within}),\"\")",  # the week accuracies
+              f"=IFERROR(AVERAGEIFS({column(SUN + 2)},{within}),\"\")",  # and their targets
               f"=IF(B{row}=\"\",\"\",IF(B{row}>=C{row},\"Yes\",\"No\"))"]
     rng = _range(tab_id, r0, row, 0, 4)
     return [
@@ -620,11 +788,40 @@ def month_requests(tab_id, month, row):
 
 # --- Rollovers -----------------------------------------------------------------------------
 
+def carry_weights(goals, grid, sunday):
+    """goals (from the Goals tab) with each goal's weight taken from the newest week block
+    before sunday that has a goal of that name (same section, names compared by their words),
+    so a weight changed by hand in a block stays for the weeks after it. A goal that's in no
+    earlier block (new or renamed), or whose weight cell there is blank or not a number, keeps
+    the Goals tab's weight. A goal that ends up weighing 0 is a bonus (the earlier block's
+    amount, else the Goals tab's, else BONUS); any other has none."""
+    earlier = sorted((b for b in blocks(grid) if b["sunday"] < sunday),
+                     key=lambda b: b["sunday"], reverse=True)
+
+    def found(section, name):
+        for block in earlier:
+            for goal in block[section]:
+                if _norm(goal["name"]) == _norm(name):
+                    cell = _at(grid, goal["row"], WEIGHT)
+                    ok = isinstance(cell, (int, float)) and not isinstance(cell, bool) and cell >= 0
+                    return (cell, goal.get("bonus", 0)) if ok else None
+        return None
+
+    daily = []
+    for name, role, w, share in goals["daily"]:
+        w, kept = found("daily", name) or (w, share)
+        daily.append((name, role, w, (kept or share or BONUS) if w == 0 else 0))
+    weekly = [(name, target, (found("weekly", name) or (w,))[0])
+              for name, target, w in goals["weekly"]]
+    return {**goals, "daily": daily, "weekly": weekly}
+
+
 def ensure_week(day=None):
     """Put in the block for day's week (default: this one) at the top of the Tracker tab if
-    there isn't one, built from the Goals tab. Returns whether it put one in. Does nothing for
-    a week older than the top block (that one would go in the wrong place), so it's safe to
-    call any time, as often as wanted."""
+    there isn't one, built from the Goals tab, except that each goal's weight comes from the
+    newest earlier block that has the goal (carry_weights). Returns whether it put one in.
+    Does nothing for a week older than the top block (that one would go in the wrong place),
+    so it's safe to call any time, as often as wanted."""
     sunday = week_start(day or today())
     with _lock:
         found = blocks(_grid(TRACKER))
@@ -634,7 +831,10 @@ def ensure_week(day=None):
             log.warning("tracker: no block for the week of %s, but it's older than the top one",
                         sunday)
             return False
-        _batch(block_requests(_tab_ids()[TRACKER], sunday, goals(), 2))  # under the banner row
+        tab_id = _tab_ids()[TRACKER]
+        weighed = carry_weights(goals(), _grid(TRACKER), sunday)
+        _batch(block_requests(tab_id, sunday, weighed, 2))  # under the banner row
+        _batch(tracker_rules(tab_id, _grid(TRACKER)))
         log.info("tracker: put in the week of %s", sunday)
         return True
 
@@ -650,6 +850,7 @@ def ensure_month(day=None):
         found = [c["month"] for c in calendars(_grid(TRACKER))]
         if month not in found and (not found or month > max(found)):
             _batch(calendar_requests(ids[TRACKER], month, 2))
+            _batch(tracker_rules(ids[TRACKER], _grid(TRACKER)))
             log.info("tracker: put in the calendar for %s", f"{month:%B %Y}")
             added = True
         if MONTHLY in ids:
@@ -719,11 +920,40 @@ def _block_for(day):
     return grid, block
 
 
+_COUNTS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+           "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_HOW_MANY = re.compile(r"(?:.* )?(\d+|" + "|".join(_COUNTS) + r") (?:more |extra )?([a-z]+?)s?")
+
+
+def _how_many(asked, block):
+    """For "2 lectures" (or "studied two more lectures"): (2, the series' goals in order), when
+    the block has a numbered series of that word; else None."""
+    m = _HOW_MANY.fullmatch(_norm(asked))
+    if not m:
+        return None
+    series = []
+    for g in block["daily"] + block["weekly"]:
+        if number := re.fullmatch(SERIES_NAME.format(word=m.group(2)), _norm(g["name"])):
+            series.append((int(number.group(1)), g))
+    n = int(m.group(1)) if m.group(1).isdigit() else _COUNTS[m.group(1)]
+    return (n, [g for _, g in sorted(series, key=lambda x: x[0])]) if series else None
+
+
+def _series_pick(n, rows, grid, column, done, taken=()):
+    """The first n of a series not yet ticked that day (done), or the last n ticked (not),
+    leaving out rows already taken."""
+    if done:
+        return [g for g in rows if _at(grid, g["row"], column) is not True and g["row"] not in taken][:n]
+    return [g for g in rows if _at(grid, g["row"], column) is True and g["row"] not in taken][::-1][:n]
+
+
 def tick(names, day=None, done=True):
     """Tick (done=False: untick) goals by name for day (date or YYYY-MM-DD; default today, which
     before 4 am is yesterday): that day's box, for daily and weekly goals alike (a weekly
-    goal's count is the days ticked). Raises ValueError, listing the goals, if a name matches
-    none of them; nothing is changed then. Returns what was done."""
+    goal's count is the days ticked). A count of a series ("2 lectures") ticks that many of
+    its goals not yet ticked that day, in order, and any more go in its extra row; unticking
+    takes them off the extra row first, then the last ticked. Raises ValueError, listing the
+    goals, if a name matches none of them; nothing is changed then. Returns what was done."""
     day = _day(day)
     if day > today():
         raise ValueError("That day hasn't happened yet; goals can only be ticked for today or "
@@ -731,18 +961,34 @@ def tick(names, day=None, done=True):
     with _lock:
         grid, block = _block_for(day)
         by_name = {g["name"]: g for g in block["daily"] + block["weekly"]}
-        picked, unknown = [], []
+        column = SUN + (day - block["sunday"]).days
+        picked, unknown, counted = [], [], []
         for asked in names:
-            name = match(asked, list(by_name))
-            (picked.append(by_name[name]) if name else unknown.append(asked))
-        if unknown or not picked:
+            if (many := _how_many(asked, block)) is not None:
+                counted.append(many)
+            elif name := match(asked, list(by_name)):
+                picked.append(by_name[name])
+            else:
+                unknown.append(asked)
+        if unknown or not (picked or counted):
             raise ValueError(
                 f"No goal called {', '.join(map(repr, unknown)) or 'that'}. Daily goals: "
                 + "; ".join(g["name"] for g in block["daily"]) + ". Weekly goals: "
                 + "; ".join(g["name"] for g in block["weekly"]) + ".")
-        column = SUN + (day - block["sunday"]).days
         weekly = {g["row"] for g in block["weekly"]}
         cells, said = {}, []
+        have = extras(block, grid, column)
+        extra, short = have, 0
+        for n, rows in counted:
+            if not done:  # off the extra row first
+                off = min(n, extra) if block["extra"] else 0
+                extra, n = extra - off, n - off
+            take = _series_pick(n, rows, grid, column, done, [g["row"] for g in picked])
+            picked += take
+            if done and block["extra"]:  # past the last one: extras
+                extra += n - len(take)
+            else:
+                short += n - len(take)
         for g in {g["row"]: g for g in picked}.values():  # two names for one goal: once
             cells[(g["row"], column)] = done
             line = ("ticked " if done else "unticked ") + g["name"]
@@ -751,6 +997,11 @@ def tick(names, day=None, done=True):
                             for d in range(SUN, SUN + 7))
                 line += f" ({count} of {_at(grid, g['row'], TARGET):g} this week)"
             said.append(line)
+        if extra != have:
+            cells[(block["extra"]["row"], column)] = extra or ""
+            said.append(f"{block['extra']['name']} now {extra:g}")
+        if short:
+            said.append(f"{short} more than there were to {'tick' if done else 'untick'}")
         _write(TRACKER, cells)
     _notes_later(day)
     return f"{day:%a %b} {day.day}: " + "; ".join(said) + "."
@@ -878,11 +1129,15 @@ def status(day=None):
         entry = {"day": f"{when:%a %b} {when.day}", "score": _pct(score)}
         if block["screen"] and isinstance(screen := _at(grid, block["screen"], SUN + d), (int, float)):
             entry["screen_hours"] = screen
+        if extra := extras(block, grid, SUN + d):
+            entry["extra_lectures"] = extra
         days.append(entry)
     ticked = lambda g: sum(_at(grid, g["row"], SUN + d) is True for d in range(7))  # noqa: E731
-    daily = {g["name"]: f"{ticked(g)} of 7 days" for g in block["daily"]}
+    weighed = lambda g: (f", bonus +{g['bonus']:.0%} a day" if g.get("bonus")  # noqa: E731
+                         else "" if g["weight"] == DEFAULT_WEIGHT else f", weight {g['weight']:g}")
+    daily = {g["name"]: f"{ticked(g)} of 7 days{weighed(g)}" for g in block["daily"]}
     weekly = {g["name"]: f"{ticked(g)} of {_at(grid, g['row'], TARGET):g}"
-                         f" ({_pct(_at(grid, g['row'], SCORE))})" for g in block["weekly"]}
+                         f" ({_pct(_at(grid, g['row'], SCORE))}){weighed(g)}" for g in block["weekly"]}
     accuracy = _at(grid, block["accuracy"], SUN) if block["accuracy"] else ""
     target = _at(grid, block["accuracy"], SUN + 2) if block["accuracy"] else ""
     out = {"week": title(sunday), "accuracy": _pct(accuracy), "target": _pct(target),
@@ -895,7 +1150,9 @@ def status(day=None):
                                  if _at(grid, g["row"], column) is not True]
         out["days_so_far"] = (now_day - sunday).days + 1
         out["note"] = ("Daily goals score days done out of 7, so the week's accuracy only "
-                       "reaches its final value on Saturday.")
+                       "reaches its final value on Saturday. Weights: 2 = normal, 1 = half, "
+                       "3 = one and a half; extra lectures and bonus goals (weight 0, e.g. "
+                       "+5% a day) can take a day past 100%.")
     return out
 
 
@@ -905,7 +1162,13 @@ def status(day=None):
       "to the gym and did cardio\", \"took my supplements\"), or untick them to correct a "
       "mistake. Each goal has a box per day, daily goals (supplements, reading...) and weekly "
       "ones (gym, cardio, seeing friends...) alike: a weekly goal's count is the days ticked. "
-      "Map what they said to the goal names; if a name doesn't match, the error lists the goals.",
+      "Map what they said to the goal names; if a name doesn't match, the error lists the goals. "
+      "Numbered goals (study lecture 1 ... study lecture 5): \"lecture 3\" is that one; for "
+      "\"I studied 2 lectures\" pass \"2 lectures\", which ticks the next 2 not yet ticked that "
+      "day, and past the last one counts the rest as extra lectures (\"7 lectures\" = all 5 + 2 "
+      "extra; \"2 more lectures\" after all 5 = 2 more extra). With done false it takes that "
+      "many off: extra first, then the last ticked. Counts add to what's there. Bonus goals "
+      "(e.g. stretching: they add a few % to the day) are ticked like any other.",
       goals={"type": "array", "items": {"type": "string"},
              "description": "Goal names as in the tracker, e.g. [\"gym\", \"cardio\"]"},
       day={"type": "string", "description": "YYYY-MM-DD, or empty for today (before 4 am "
@@ -955,6 +1218,41 @@ def _rules(tab_id, *specs):
     return out
 
 
+def _columns(tab_id, c0, c1):
+    """Columns c0..c1 from row 2 down, for a colour rule."""
+    return {"sheetId": tab_id, "startRowIndex": 1, "startColumnIndex": c0, "endColumnIndex": c1}
+
+
+def tracker_rules(t, grid):
+    """Requests replacing the Tracker tab's colour rules: the column-wide ones (accuracy
+    against target, today's date, ticked boxes, the calendars) and each block's day score
+    heatmap. Put back whole after every week or month that goes in: an insert shifts a rule's
+    formula and its range differently, which would leave them a row apart."""
+    cal, first_cal = _columns(t, CAL, CAL + 7), _a1(2, CAL)
+    # the rules' cells, relative to row 2: the label, a day or score, the target beside it
+    label, cell, beside = f"${_col(NAME)}2", _a1(2, SUN), f"${_col(SUN + 2)}2"
+    return [
+        *_rules(t,
+                (_columns(t, SUN, SUN + 1), f'=AND({label}="{ACCURACY_ROW}",ISNUMBER({cell}),'
+                                            f'{cell}>={beside})', GREEN, True),
+                (_columns(t, SUN, SUN + 1), f'=AND({label}="{ACCURACY_ROW}",ISNUMBER({cell}),'
+                                            f'{cell}<{beside})', RED, True),
+                (_columns(t, SUN, SUN + 7), f'=AND(OR({label}="{HEADER}",{label}="{WEEKLY_HEADER}"),'
+                                            f'ISNUMBER({cell}),{cell}=TODAY())', TODAY, True),
+                (_columns(t, SUN, SUN + 7), f"=AND(ISLOGICAL({cell}),{cell})", TICKED, False),
+                # calendars: days to come grey, then the days red -> yellow -> green by
+                # score (their values), green at the target in AB1
+                (cal, f'={first_cal}="{FUTURE}"', PAST, False),
+                (cal,)),
+        *day_score_rules(t, grid),  # each block's own
+    ]
+
+
+BONUS_NOTE = ("Bonus: a daily goal of weight 0 isn't part of what the day is out of; ticking it "
+              "adds its bonus (blank = 5%) to the day's score. Weekly goals of weight 0 just "
+              "don't count.")
+
+
 def setup():
     """Make the Tracker, Goals and Monthly tabs if they're missing (the first tab becomes
     Tracker if there's none), and lay them out: headings, widths, frozen rows, colour rules.
@@ -984,11 +1282,11 @@ def setup():
             "sheetId": tab_id, "gridProperties": {"frozenRowCount": rows}},
             "fields": "gridProperties.frozenRowCount"}}
 
-    def columns(tab_id, c0, c1):
-        return {"sheetId": tab_id, "startRowIndex": 1, "startColumnIndex": c0, "endColumnIndex": c1}
+    def hidden(tab_id, c0, c1, hide):
+        return {"updateDimensionProperties": {
+            "range": {"sheetId": tab_id, "dimension": "COLUMNS", "startIndex": c0, "endIndex": c1},
+            "properties": {"hiddenByUser": hide}, "fields": "hiddenByUser"}}
 
-    cal = columns(t, CAL, CAL + 7)
-    first_cal = _a1(2, CAL)
     meta = _sheets().get(spreadsheetId=config.TRACKER_SHEET_ID,
                          fields="sheets.properties(sheetId,gridProperties.columnCount)").execute()
     have = next(s["properties"]["gridProperties"]["columnCount"] for s in meta["sheets"]
@@ -998,30 +1296,32 @@ def setup():
                                      "length": CAL + 7 - have}}])
     requests = [
         # Tracker: a banner row, the blocks, hidden note columns, then the calendars
-        *widths(t, [200] + [78] * 7 + [60, 56, 64]),
-        {"updateDimensionProperties": {
-            "range": {"sheetId": t, "dimension": "COLUMNS", "startIndex": META, "endIndex": WIDTH},
-            "properties": {"hiddenByUser": True}, "fields": "hiddenByUser"}},
+        *widths(t, [46, 200] + [78] * 7 + [60, 56, 64]),
+        hidden(t, 0, META, False),
+        hidden(t, META, WIDTH, True),
+        hidden(t, WIDTH, CAL + 7, False),
         *widths(t, [28] + [46] * 7, start=WIDTH),
         frozen(t, 1),
         {"unmergeCells": {"range": _range(t, 0, 1, 0, CAL + 7)}},
         {"updateCells": {"range": _range(t, 0, 1, 0, CAL + 7), "fields": "userEnteredValue",
                          "rows": [{"values": [
-                             {"userEnteredValue": {"stringValue": "Habit tracker"}},
+                             {"userEnteredValue": {"stringValue": "Habit tracker"}}, {},
                              {"userEnteredValue": {"stringValue":
-                                 "This week on top, older weeks below. Goals and the target "
-                                 "come from the Goals tab when a week begins."}},
-                             *[{}] * (CAL - 2),
+                                 "This week on top, older weeks below. Goals, weights and the "
+                                 "target come from the Goals tab when a week begins."}},
+                             *[{}] * (CAL - 3),
                              {"userEnteredValue": {"stringValue": "Day scores, green at"}},
                              *[{}] * 5,
                              {"userEnteredValue": {"formulaValue":
-                                 f'=INDEX({_tab(GOALS)}!$H:$H,MATCH("Target accuracy",'
-                                 f'{_tab(GOALS)}!$G:$G,0))'}}]}]}},
-        {"mergeCells": {"range": _range(t, 0, 1, 1, SCORE + 1), "mergeType": "MERGE_ALL"}},
+                                 f'=INDEX({_tab(GOALS)}!${_col(G_VALUE)}:${_col(G_VALUE)},'
+                                 f'MATCH("Target accuracy",{_tab(GOALS)}!${_col(G_SETTING)}:'
+                                 f'${_col(G_SETTING)},0))'}}]}]}},
+        {"mergeCells": {"range": _range(t, 0, 1, 0, SUN), "mergeType": "MERGE_ALL"}},
+        {"mergeCells": {"range": _range(t, 0, 1, SUN, SCORE + 1), "mergeType": "MERGE_ALL"}},
         {"mergeCells": {"range": _range(t, 0, 1, CAL, CAL + 6), "mergeType": "MERGE_ALL"}},
-        _fmt(_range(t, 0, 1, 0, 1), textFormat={"bold": True, "fontSize": 14},
+        _fmt(_range(t, 0, 1, 0, SUN), textFormat={"bold": True, "fontSize": 14},
              verticalAlignment="MIDDLE"),
-        _fmt(_range(t, 0, 1, 1, CAL + 6), textFormat={"italic": True, "foregroundColor": GREY},
+        _fmt(_range(t, 0, 1, SUN, CAL + 6), textFormat={"italic": True, "foregroundColor": GREY},
              verticalAlignment="MIDDLE"),
         _fmt(_range(t, 0, 1, CAL, CAL + 6), horizontalAlignment="RIGHT"),
         _fmt(_range(t, 0, 1, CAL + 6, CAL + 7), numberFormat=_number("0%"), verticalAlignment="MIDDLE",
@@ -1029,22 +1329,24 @@ def setup():
         {"updateDimensionProperties": {"range": {"sheetId": t, "dimension": "ROWS",
                                                  "startIndex": 0, "endIndex": 1},
                                        "properties": {"pixelSize": 36}, "fields": "pixelSize"}},
-        *_rules(t,
-                (columns(t, SUN, SUN + 1), f'=AND($A2="{ACCURACY_ROW}",ISNUMBER(B2),B2>=$D2)', GREEN, True),
-                (columns(t, SUN, SUN + 1), f'=AND($A2="{ACCURACY_ROW}",ISNUMBER(B2),B2<$D2)', RED, True),
-                (columns(t, SUN, SUN + 7), f'=AND(OR($A2="{HEADER}",$A2="{WEEKLY_HEADER}"),'
-                                           f'ISNUMBER(B2),B2=TODAY())', TODAY, True),
-                (columns(t, SUN, SUN + 7), "=AND(ISLOGICAL(B2),B2)", TICKED, False),
-                # calendars: days to come grey, then the days red -> yellow -> green by
-                # score (their values), green at the target in AA1
-                (cal, f'={first_cal}="{FUTURE}"', PAST, False),
-                (cal,)),
-        *day_score_rules(t, _grid(TRACKER)),  # each block's own, re-added
+        *tracker_rules(t, _grid(TRACKER)),
         # Goals: three tables side by side
-        *widths(g, [220, 140, 24, 180, 100, 24, 230, 90]),
+        *widths(g, [52, 220, 140, 60, 24, 52, 180, 100, 24, 230, 90]),
         frozen(g, 1),
-        _fmt(_range(g, 0, 1, 0, 8), textFormat={"bold": True}),
-        *[_fmt(_range(g, 0, 1, c0, c1), backgroundColor=LIGHT) for c0, c1 in ((0, 2), (3, 5), (6, 8))],
+        _fmt(_range(g, 0, 1, 0, G_VALUE + 1), textFormat={"bold": True}),
+        *[_fmt(_range(g, 0, 1, c0, c1), backgroundColor=LIGHT)
+          for c0, c1 in ((G_DW, G_BONUS + 1), (G_WW, G_TARGET + 1), (G_SETTING, G_VALUE + 1))],
+        _fmt(_range(g, 0, 200, G_BONUS, G_BONUS + 1), horizontalAlignment="CENTER"),
+        _fmt(_range(g, 1, 200, G_BONUS, G_BONUS + 1), numberFormat=_number("0%")),
+        {"setDataValidation": {"range": _range(g, 1, 200, G_BONUS, G_BONUS + 1), "rule": {
+            "condition": {"type": "NUMBER_GREATER_THAN_EQ", "values": [{"userEnteredValue": "0"}]},
+            "inputMessage": "For a goal of weight 0: what ticking it adds to its day (blank = 5%)",
+            "strict": True}}},
+        *[_fmt(_range(g, 0, 200, c, c + 1), horizontalAlignment="CENTER") for c in (G_DW, G_WW)],
+        *[{"setDataValidation": {"range": _range(g, 1, 200, c, c + 1), "rule": {
+            "condition": {"type": "NUMBER_GREATER_THAN_EQ", "values": [{"userEnteredValue": "0"}]},
+            "inputMessage": "Weight: 2 = normal, 1 = half, 3 = one and a half; blank = 2",
+            "strict": True}}} for c in (G_DW, G_WW)],
         {"setDataValidation": {"range": _range(g, 1, 200, G_ROLE, G_ROLE + 1), "rule": {
             "condition": {"type": "ONE_OF_LIST",
                           "values": [{"userEnteredValue": v} for v in ROLES.values()]},
@@ -1063,21 +1365,26 @@ def setup():
         _fmt(_range(m, 0, 1, 0, 4), textFormat={"bold": True}, backgroundColor=LIGHT,
              horizontalAlignment="CENTER"),
         *_rules(m,
-                (columns(m, 1, 2), "=AND(ISNUMBER(B2),B2>=C2)", GREEN, False),
-                (columns(m, 1, 2), "=AND(ISNUMBER(B2),B2<C2)", RED, False),
-                (columns(m, 3, 4), '=D2="Yes"', GREEN, True),
-                (columns(m, 3, 4), '=D2="No"', RED, True)),
+                (_columns(m, 1, 2), "=AND(ISNUMBER(B2),B2>=C2)", GREEN, False),
+                (_columns(m, 1, 2), "=AND(ISNUMBER(B2),B2<C2)", RED, False),
+                (_columns(m, 3, 4), '=D2="Yes"', GREEN, True),
+                (_columns(m, 3, 4), '=D2="No"', RED, True)),
     ]
     _batch(requests)
     if GOALS in created:
         notes = ["Changes here apply from the next week's block (Sunday at midnight); the "
                  "current week keeps the goals it started with.",
                  "\"Jarvis ticks it from\": goodnight = said before bed-by; morning alarm = an "
-                 "alarm set for before up-by, turned off; screen time = under the limit."]
-        cells = {(1, G_DAILY): "Daily goals", (1, G_ROLE): "Jarvis ticks it from",
-                 (1, G_WEEKLY): "Weekly goals", (1, G_TARGET): "Target / week",
+                 "alarm set for before up-by, turned off; screen time = under the limit.",
+                 "Weight: how much a goal counts in the day score and week accuracy; 2 = normal, "
+                 "1 = half, 3 = one and a half, blank = 2. Only for goals new to the weekly blocks: "
+                 "a weight changed in a week's block carries on to the next weeks.",
+                 BONUS_NOTE]
+        cells = {(1, G_DW): "Weight", (1, G_DAILY): "Daily goals", (1, G_ROLE): "Jarvis ticks it from",
+                 (1, G_BONUS): "Bonus", (10, G_SETTING): notes[3],
+                 (1, G_WW): "Weight", (1, G_WEEKLY): "Weekly goals", (1, G_TARGET): "Target / week",
                  (1, G_SETTING): "Setting", (1, G_VALUE): "Value",
-                 (7, G_SETTING): notes[0], (8, G_SETTING): notes[1]}
+                 (7, G_SETTING): notes[0], (8, G_SETTING): notes[1], (9, G_SETTING): notes[2]}
         for n, (label, key) in enumerate(SETTINGS, start=2):
             value = DEFAULTS[key]
             cells[(n, G_SETTING)] = label

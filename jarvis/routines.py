@@ -1,7 +1,10 @@
 """Goodnight and good morning.
 
 "Hey Jarvis, goodnight" (or "I'm going to bed"): the lights go off, Jarvis says goodnight and
-when the alarm is, then do not disturb goes on, until the good morning routine.
+when the alarm is, then do not disturb goes on, until the good morning routine. If an OnQ
+assignment or quiz is due later tonight (before 4 am) and isn't handed in, the first goodnight
+does none of that: the lights stay on and Jarvis says what's still to hand in. Said again,
+goodnight goes ahead.
 
 Good morning: when the owner turns off a morning alarm (4 am to noon; not a snooze, nor one
 that rang out), once a day, or whenever they say "good morning": do not disturb goes off, the
@@ -27,10 +30,12 @@ from jarvis.tools.clock import TZ
 log = logging.getLogger(__name__)
 
 BRIEFING_WAIT = 90  # seconds to wait for a briefing still being put together
+HOMEWORK_WAIT = 8  # seconds goodnight waits for OnQ before going ahead without it
 ALARM_AHEAD = timedelta(hours=18)  # goodnight mentions an alarm set within this long
 
 pending = threading.Event()  # a morning alarm was just turned off: the voice loop says good morning
 _last_alarm_morning = None  # the day a turned-off alarm last started good morning
+_held_for = set()  # OnQ items a goodnight has already been held for: the next one goes ahead
 
 
 def alarm_stopped(alarm):
@@ -82,6 +87,57 @@ def _first_event_note(now, channel):
     if alarms.too_late(alarm["at"], event):
         return f" {alarms.heads_up(alarm['at'], event, channel)}"
     return ""
+
+
+def _due_tonight(now):
+    """OnQ assignments and quizzes due from now until 4 am that aren't handed in, each asked
+    of OnQ again (a group member may have just submitted)."""
+    day = now.date() + (timedelta() if now.hour < proactive.MORNING_FROM else timedelta(days=1))
+    until = datetime.combine(day, datetime.min.time(), TZ).replace(hour=proactive.MORNING_FROM)
+    work = [i for i in proactive.onq_items(now, until)
+            if i["kind"] in proactive.ONQ_KINDS and not i["submitted"]]
+
+    def handed_in(item):
+        try:
+            return proactive.onq.submitted(item)
+        except Exception as e:  # can't tell: it's mentioned
+            log.warning("goodnight: OnQ didn't say if %s is handed in: %s", item["title"], e)
+            return None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = list(pool.map(handed_in, work))
+    return [i for i, d in zip(work, done) if not d]
+
+
+def homework_hold(channel):
+    """What to say instead of goodnight when OnQ work due tonight isn't handed in, the first
+    time goodnight is said for it; None to go ahead with goodnight. OnQ not answering within
+    HOMEWORK_WAIT seconds, or failing, never holds goodnight up."""
+    now = datetime.now(TZ)
+    pool = ThreadPoolExecutor(max_workers=1)
+    job = pool.submit(_due_tonight, now)
+    pool.shutdown(wait=False)
+    try:
+        work = job.result(timeout=HOMEWORK_WAIT)
+    except TimeoutError:
+        log.warning("goodnight: OnQ took too long, going ahead")
+        return None
+    except Exception:
+        log.exception("goodnight: no OnQ check")
+        return None
+    if all(i["id"] in _held_for for i in work):
+        return None
+    _held_for.update(i["id"] for i in work)
+    things = [f"{proactive.work_name(i, channel)} "
+              + ("closes" if i["kind"] == "quiz" else "is due")
+              + f" at {alarms._clock(i['when'], channel)}" for i in work]
+    if len(things) == 1:
+        quiz = work[0]["kind"] == "quiz"
+        said = (f"Before you go, sir: your {things[0]}, and "
+                + ("you haven't done it yet." if quiz else "it isn't handed in yet."))
+    else:
+        said = (f"Before you go, sir: you've {len(things)} things still to hand in tonight. "
+                + "; ".join(t[0].upper() + t[1:] for t in things) + ".")
+    return said + " I've left the lights on. Say goodnight again if you're turning in anyway."
 
 
 def goodnight(channel):
@@ -153,6 +209,8 @@ def good_morning(speak):
 def written(routine):
     """Goodnight or good morning from Discord: the same, with a written reply."""
     if routine == "night":
+        if (held := homework_hold("discord")) is not None:
+            return held
         reply = goodnight("discord")
         dnd.set_dnd(True)
         return reply

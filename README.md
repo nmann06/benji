@@ -6,7 +6,7 @@ machine itself; only the text of what you say is sent to Claude.
 | Part | What it uses |
 |---|---|
 | Speech-to-text | faster-whisper `large-v3-turbo` on the RTX 3060 (CUDA, float16) |
-| Text-to-speech | Piper, `en_GB-alan-medium` voice |
+| Text-to-speech | Piper, `en_GB-alan-medium` voice; `zh_CN-chaowen-medium` for Chinese words |
 | Brain | Claude via the `anthropic` SDK (`claude-haiku-5-5` by default) |
 | Microphone | A USB webcam mic |
 
@@ -86,6 +86,18 @@ cp .env.example .env && chmod 600 .env   # then put your ANTHROPIC_API_KEY in .e
 
 The Piper voice goes in `models/piper/` (`en_GB-alan-medium.onnx` plus its `.onnx.json`).
 Whisper models download to `~/.cache/huggingface` on first use.
+
+**Chinese words.** `jarvis/tts.py` splits each text into English and Chinese runs: the British
+voice says the English and a Mandarin Piper voice (`models/piper/zh_CN-chaowen-medium.onnx`) says
+the characters, at `TTS_ZH_LENGTH_SCALE` times slower, matched in loudness, with the dead air at the
+joins trimmed. Pronunciation comes from g2pW (`models/g2pW`, run on onnxruntime, no torch, nothing
+downloaded at run time) with the tone changes of 一, 不 and runs of third tones applied. The voice
+loads in the background after the English one; if it is missing or fails, Chinese is left out and
+English speaks as before. Spoken replies use characters only (the voice prompt says so, and
+`jarvis/mandarin.py` removes pinyin or "pronounced ..." the model adds after them); Discord and the
+terminal get pinyin with tone marks beside the characters. `deploy/install.sh` fetches the voice,
+g2pW and its BERT tokenizer (~220 MB); `G2PW_DIR` and `PIPER_VOICE_ZH` move them. Samples of
+whole replies are in `data/mandarin-samples/`. Tests: `.venv/bin/python -m unittest tests.test_mandarin`.
 
 ## Run
 
@@ -303,6 +315,10 @@ which announce themselves, are skipped), spoken, or
 posted in #jarvis if voice is off. Any program can send it `{"text": "..."}` on one line.
 `/mute` in a Jarvis window (`~/jarvis-wrapper`) stops "I'm finished" for that window and its
 /manager threads until `/mute` again or the window closes; what needs you is still said.
+A window's Claude can pick the line itself (`mcp__window__say`): one plain sentence, 12 words and
+80 characters at most, left in `$XDG_RUNTIME_DIR/jarvis-claude/say/<session>.done` (or `.need`) and
+said once in place of the usual line; too long, odd (code, paths, secrets), stale or missing falls
+back to the usual one. Local tasks and plain sessions never use it.
 
 The hook is `deploy/claude-hook.py`, set up in `~/.claude/settings.json` for all sessions
 (`|| true` so a missing script can never hold Claude up):
@@ -453,10 +469,13 @@ KEY VALUE`, `restart`), which never shows a secret's value. Do not disturb is th
 | `CLAUDE_EFFORT` | `low` | `low` / `medium` / `high` |
 | `HISTORY_CHARS` | `480000` | Conversations are kept whole, with no limit on replies or their length; past this many characters (about 120k tokens) the oldest quarter is dropped to stay inside the context window |
 | `CLAUDE_RACE` | `on` | Send each Claude request twice at once and use whichever starts answering first |
+| `CLAUDE_PREWARM` / `CLAUDE_PREWARM_MINUTES` | `on` / `90` | Before every alarm, start the Claude plan's usage window with one tiny Claude Code prompt (see Alarms) |
+| `EYESIGHT_MINUTES` | `20` | How often eyesight mode says "Eyesight." (see Eyesight mode) |
 | `PROJECT_MODEL` | `sonnet` | Claude Code model for project mode (`opus` uses up the plan faster) |
 | `WHISPER_MODEL` | `large-v3-turbo` | `tiny.en` / `base.en` / `small.en` for CPU |
 | `WHISPER_DEVICE` | `cuda` | `cpu` uses int8 and `WHISPER_THREADS` |
 | `PIPER_VOICE` | `models/piper/en_GB-alan-medium.onnx` | |
+| `PIPER_VOICE_ZH`, `TTS_ZH_LENGTH_SCALE` | `models/piper/zh_CN-chaowen-medium.onnx`, `1.2` | Mandarin voice for Chinese characters in replies, and how much slower it speaks (see Chinese words) |
 | `TTS_LENGTH_SCALE`, `TTS_VOLUME` | `1.0` | Speech speed (>1 is slower) and loudness |
 | `THINKING_SOUND` | `on` | Soft blips while waiting on Claude or a tool (`off` for silence) |
 | `WAKE_THRESHOLD` | `0.5` | Raise if it wakes by itself, lower if it misses you |
@@ -572,7 +591,15 @@ understand gets a fixed reply. Claude's system prompt tells it alarms aren't its
 - "Set an alarm for 7:30" / "wake me up at six tomorrow" / "alarm in 20 minutes" / "set an alarm
   for 7 on Monday with birds". A bare "7" is whichever of 7 am or 7 pm comes first; the reply
   says "tomorrow" or "tonight". "Set an alarm" alone asks for the time.
-- "What alarms do I have?", "cancel my 7:30 alarm", "cancel all alarms".
+- "What alarms do I have?", "cancel my 7:30 alarm", "cancel the first alarm", "cancel all alarms".
+- **Changing one**: "change my alarm to 8:40", "move my 8:30 alarm to 9", "from 8:30 to 8:40",
+  "make it 8:40", "set it for 9 instead", "cancel my alarm and set one for 8:40", "push my alarm
+  back ten minutes", "move it half an hour earlier". The new one is set before the old one is
+  removed, keeps its sound, and gets the same day handling and first-event heads-up as setting
+  ("Alarm moved from eight thirty to eight forty today."). With several alarms it replaces the
+  one you name (a time, first, second, last), or asks which and remembers the new time for your
+  answer. With none it just sets one and says so. A time it can't understand, a time that's
+  already taken, or one in the past changes nothing (`python -m unittest tests.test_alarm_change`).
 - Sounds: classic, digital, chimes, marimba, birds (synthesized, no files), or random. "What
   alarm sounds are there?", "play the birds alarm sound", "change my alarm sound to chimes".
 - Ringing: starts at `ALARM_START_VOLUME` (10%) and climbs evenly in decibels to full over
@@ -593,8 +620,35 @@ understand gets a fixed reply. Claude's system prompt tells it alarms aren't its
   other than labs), all-day events and due-work entries ("Lab report due") don't count; labs,
   tests and everything else do. The calendar is asked for at most 3 seconds; if it fails or is
   slow, nothing is said (`python -m unittest tests.test_alarm_events`).
+- **Usage window**: `CLAUDE_PREWARM_MINUTES` (90) before every alarm (`CLAUDE_PREWARM`, on),
+  `jarvis/prewarm.py` sends Claude Code one tiny prompt, so your Claude plan's 5-hour usage window
+  is already running when you get up. It uses the official CLI with its own login (never the API:
+  `ANTHROPIC_API_KEY` and every other `ANTHROPIC_*`/`CLAUDE*` variable are removed from its
+  environment), haiku, no tools, MCP servers or session saved, in an empty folder. It follows the
+  alarm list (a moved or cancelled alarm moves or drops it; a snooze or an alarm set less than 90
+  minutes ahead gets none), goes once per alarm time (`data/prewarm.json`), is caught up for 30
+  minutes if Jarvis was off, is retried a few times (no network after boot), and says nothing aloud,
+  only logging "prewarm: ..." (`python -m unittest tests.test_prewarm`; `python -m jarvis.prewarm`
+  lists what's due).
 - `python -m jarvis.alarms "set an alarm for 7:30 tomorrow"` shows what a phrase parses to;
   `python -m jarvis.alarms --play` plays each sound.
+
+## Eyesight mode
+
+The 20-20-20 rule: every 20 minutes, look at something far away. Handled by `jarvis/eyesight.py`,
+never by Claude, matched in the voice loop and the Discord bot like the alarm requests.
+
+- On: "Hey Jarvis, eyesight", "eyesight mode", "20 20 20" (also "twenty twenty twenty",
+  "20-20-20", "turn on / start / enable eyesight mode"). Off: "eyesight off", "stop eyesight",
+  "turn off eyesight mode", "disable 20 20 20". A bare phrase toggles. "Is eyesight mode on?"
+  gets a status answer; a sentence that only mentions it ("my eyesight is bad") goes to Claude.
+- Every `EYESIGHT_MINUTES` (20) from when it was turned on, Jarvis says "Eyesight." out loud,
+  the way it says timer alerts: after a conversation in progress, "stop" cuts it off, and no
+  follow-up window opens. It is never posted to Discord.
+- Do not disturb turns it off (goodnight does), and it stays off afterwards. A reminder that
+  falls while an alarm rings is skipped, not queued.
+- Kept in `data/eyesight.json`, so a restart carries on with the same rhythm (a reminder missed
+  by more than a minute while Jarvis was off is skipped). `python -m unittest tests.test_eyesight`.
 
 ## Lights
 
@@ -610,7 +664,10 @@ any is on, else all on); anything that names a switch or asks about them goes to
   and when your alarm is (or that none is set), then do not disturb goes on until the morning.
   With no morning alarm it also says what tomorrow's first event is and when it starts, so you
   know what to set; with an alarm that's too close to it, it gives the same heads-up as
-  setting one (see Alarms; before 4 am "tomorrow" means today).
+  setting one (see Alarms; before 4 am "tomorrow" means today). If an OnQ assignment or quiz
+  is due later tonight (before 4 am) and isn't handed in (asked of OnQ again then), the first
+  goodnight only says so: the lights stay on and do not disturb stays off. Say goodnight again
+  to turn in anyway. If OnQ doesn't answer within 8 seconds, goodnight goes ahead as usual.
 - **Good morning** starts when you turn off a morning alarm (4 am to noon, once a day; a snooze
   or an alarm that rings out doesn't count), or whenever you say "Hey Jarvis, good morning":
   do not disturb goes off, the lights come on one by one, Jarvis says good morning and the time,
@@ -690,6 +747,32 @@ is kept under `todo_reminded` in `data/proactive.json`.
 
 `python -m jarvis.proactive todos` lists the open cards and when each would be reminded,
 without posting.
+
+## Last-minute OnQ alerts
+
+OnQ and Smith Learning assignments and quizzes get an alert 1 hour, 30 minutes and 10 minutes
+before they're due (or close), in #jarvis and out loud at any hour unless do not disturb is on.
+Right before each one, OnQ is asked again whether the work is in: a submission in the folder
+(a group folder's submission counts, whoever in the group made it) or, for a quiz, a finished
+attempt (from the quiz's summary page, "Completed - 1"; the API's attempt list is for
+instructors only). Handed-in work gets no more alerts. They come from check_onq's list
+(refreshed every 10 minutes) and are looked at every minute. If Jarvis was off, only the
+latest one is sent, and only while the work isn't due yet. What was sent is kept under
+`onq_soon` in `data/proactive.json`. Tests: `python -m unittest tests.test_onq_soon`.
+
+## Syllabus scans
+
+At the start of a semester, `jarvis/syllabus_scan.py` (every 6 hours from the proactive loop)
+reads each new course's syllabus (a course is new the first time it shows up among this term's
+courses, so a winter course counts from January). Claude (Sonnet 5.5) picks the graded
+deliverables still to come: work to hand in goes on the Trello todo list with its due date, and
+tests written in person go in Midterms, so the usual reminders pick them up. Anything already on
+Trello, OnQ or a reminded calendar is skipped. A deliverable only in the Classes calendar still
+gets added, since no reminder looks at that calendar. What has no fixed date (sign-up slots,
+"exam period") or a date it had to choose is listed in #jarvis. A syllabus that isn't up yet is
+tried again until 4 weeks after the course appeared, then mentioned once. Courses that were there
+when this first ran were left alone. By hand: `python -m jarvis.syllabus_scan [--dry] COMM 301`,
+or ask Jarvis (the `scan_syllabus` tool). Tests: `python -m unittest tests.test_syllabus_scan`.
 
 ## Tools
 

@@ -17,11 +17,18 @@ from jarvis import alarms, routines
 from jarvis.tools import tracker
 from jarvis.tools.clock import TZ
 
-GOALS = {"daily": [("study 4.5 lectures", ""), ("take supplements", ""), ("read 10 min", ""),
-                   ("10 min chinese", ""), ("bed before 12:30", "bed"), ("up before 8:45", "wake"),
-                   ("<2 hrs phone screen time", "screen"), ("make bed", "")],
-         "weekly": [("gym", 3), ("see friends", 2), ("cardio", 2)],
+GOALS = {"daily": [("study", "", 2, 0), ("take supplements", "", 2, 0), ("read 10 min", "", 2, 0),
+                   ("10 min chinese", "", 2, 0), ("bed before 12:30", "bed", 2, 0),
+                   ("up before 8:45", "wake", 2, 0), ("<2 hrs phone screen time", "screen", 2, 0),
+                   ("make bed", "", 2, 0)],
+         "weekly": [("gym", 3, 2), ("see friends", 2, 2), ("cardio", 2, 2)],
          "target": 0.8, "up_by": time(8, 45), "bed_by": time(0, 30), "screen_hours": 2.0}
+# Nate's lectures: five numbered goals and the extra row, with weights other than 2 too
+LECTURES = dict(GOALS, daily=[*[(f"study lecture {n}", "", 2, 0) for n in range(1, 6)],
+                              ("extra lectures", "", 2, 0), ("take supplements", "", 1, 0),
+                              ("make bed", "", 3, 0)])
+# and a bonus goal: weight 0, +5% a day
+BONUSES = dict(GOALS, daily=[*GOALS["daily"], ("5 min stretching", "", 0, 0.05)])
 
 
 def at(day, h, m=0):
@@ -100,6 +107,7 @@ class FakeSheet:
                         mock.patch.object(tracker, "goals", lambda: self.goals),
                         mock.patch.object(tracker, "today", lambda now=None: self.today),
                         mock.patch.object(tracker, "_notes", self.read_notes),
+                        mock.patch.object(tracker, "_rules", lambda tab_id, *specs: []),
                         # at once, not in the background (it would outlive the patches)
                         mock.patch.object(tracker, "_notes_later", lambda *days: tracker.refresh_notes(
                             {d.replace(day=1) for d in days}))]
@@ -167,37 +175,93 @@ class Scores(unittest.TestCase):
 
     def test_block_layout_and_formulas(self):
         rows = tracker.block_values(NOV15, GOALS, 2)
-        labels = [r[0] for r in rows]
-        # title, heading, 8 daily goals (rows 4-11), weekly heading (12), 3 weekly (13-15)
-        self.assertEqual(labels[:3], [tracker.title(NOV15), "Daily goals", "study 4.5 lectures"])
-        self.assertEqual(labels[9:15], ["make bed", "Weekly goals", "gym", "see friends",
-                                        "cardio", "Day score"])
-        self.assertEqual(labels[15:], ["Phone screen time (h)", "Week accuracy", ""])
-        self.assertEqual(rows[2][tracker.DONE], "=COUNTIF(B4:H4,TRUE)/7")
+        names = [r[tracker.NAME] for r in rows]
+        self.assertEqual(rows[0][0], tracker.title(NOV15))  # where its merged cell starts
+        # heading (row 3), 8 daily goals (rows 4-11), weekly heading (12), 3 weekly (13-15)
+        self.assertEqual(rows[1][:3], ["Weight", "Daily goals", tracker._serial(NOV15)])
+        self.assertEqual(names[9:15], ["make bed", "Weekly goals", "gym", "see friends",
+                                       "cardio", "Day score"])
+        self.assertEqual(names[15:], ["Phone screen time (h)", "Week accuracy", ""])
+        self.assertEqual(rows[2][:3], [2, "study", False])  # weight, name, Sunday's box
+        self.assertEqual(rows[2][tracker.DONE], "=COUNTIF(C4:I4,TRUE)/7")
         gym = rows[11]
-        self.assertEqual(gym[1:8], [False] * 7)  # weekly goals get a box per day too
+        self.assertEqual(gym[tracker.WEIGHT], 2)
+        self.assertEqual(gym[2:9], [False] * 7)  # weekly goals get a box per day too
         self.assertEqual(gym[tracker.COUNT:tracker.SCORE + 1],
-                         ["=COUNTIF(B13:H13,TRUE)", 3, '=IF(J13>0,MIN(I13/J13,1)+MAX(I13/J13-1,0)/2,"")'])
+                         ["=COUNTIF(C13:I13,TRUE)", 3, '=IF(K13>0,MIN(J13/K13,1)+MAX(J13/K13-1,0)/2,"")'])
+        w = 'IF($M$4:$M$11="extra",0,IF(ISNUMBER($A$4:$A$11),$A$4:$A$11,2))'
         day = rows[14]
-        self.assertEqual(day[1], '=IFERROR(COUNTIF(B4:B11,TRUE)/COUNTA($A$4:$A$11),"")')  # daily only
+        b = 'IF(ISNUMBER($N$4:$N$11),$N$4:$N$11,0)'  # bonus goals' amounts
+        ww = 'IF($M$13:$M$15="extra",0,IF(ISNUMBER($A$13:$A$15),$A$13:$A$15,2))'
+        # weighted share of the daily goals ticked, + ticked bonuses; blank until the day comes
+        self.assertEqual(day[2], f'=IF(C$3>TODAY(),"",IFERROR((SUMPRODUCT({w},--(C4:C11=TRUE))'
+                                 f'+SUMPRODUCT({b},--(C4:C11=TRUE))*SUMPRODUCT({w})'
+                                 f'+SUMPRODUCT({ww},--(C13:C15=TRUE)))'  # weekly ticks on top
+                                 f'/SUMPRODUCT({w}),""))')
         self.assertEqual(day[tracker.DATES], tracker._serial(NOV15))  # for the calendars
         accuracy = rows[16]
-        self.assertEqual(accuracy[1], '=IFERROR((SUM(I4:I11)+SUM(K13:K15))'
-                                      '/(COUNT(I4:I11)+COUNT(K13:K15)),"")')
+        ww = 'IF($M$13:$M$15="extra",0,IF(ISNUMBER($A$13:$A$15),$A$13:$A$15,2))'
+        self.assertEqual(accuracy[2], f'=IFERROR((SUMPRODUCT({w},J4:J11)+SUMPRODUCT({b},J4:J11)'
+                                      f'*SUMPRODUCT({w})+SUMPRODUCT({ww},L13:L15))'
+                                      f'/(SUMPRODUCT({w})+SUMPRODUCT({ww})),"")')
         self.assertEqual(accuracy[tracker.META], tracker._serial(NOV15))
         self.assertTrue(all(len(r) == tracker.WIDTH for r in rows))
 
+    def test_lectures_and_extra_row(self):
+        rows = tracker.block_values(NOV15, LECTURES, 2)
+        marks = [r[tracker.META] for r in rows[2:10]]
+        self.assertEqual(marks, ["series"] * 5 + ["extra", "", ""])
+        extra = rows[7]  # row 9: numbers, no weight, its week's count in Done
+        self.assertEqual(extra[:3], ["", "extra lectures", ""])
+        self.assertEqual(extra[tracker.DONE], "=SUM(C9:I9)")
+        each = ('SUMPRODUCT(--($M$4:$M$11="series"),IF(ISNUMBER($A$4:$A$11),$A$4:$A$11,2))'
+                '/COUNTIF($M$4:$M$11,"series")/2')
+        day = next(r for r in rows if r[tracker.NAME] == "Day score")
+        self.assertIn(f"+N(C9)*{each}+SUMPRODUCT(", day[2])  # the bonus, numerator only
+        self.assertIn("))/SUMPRODUCT(IF($M$4:$M$11", day[2])
+        accuracy = next(r for r in rows if r[tracker.NAME] == "Week accuracy")
+        self.assertIn(f"+N(J9)*{each}/7+", accuracy[2])
+
+    def test_weighted_scores(self):
+        """What the formulas come to, worked out the same way here."""
+        weights = [2] * 5 + [1, 3]  # five lectures, supplements, make bed
+        ticked = [True] * 5 + [False, True]
+        total = sum(weights)
+        self.assertAlmostEqual(sum(w for w, t in zip(weights, ticked) if t) / total, 13 / 14)
+        # 7 lectures: all five + 2 extra, each half a lecture's weight (2): over 100%
+        self.assertAlmostEqual((13 + 2 * 2 / 2) / total, 15 / 14)
+
     def test_day_score_heatmap(self):
-        """The block's day score row gets its own colour scale, green at the target in AA1."""
+        """The block's day score row gets its own colour scale, green at the target in AB1."""
         rules = [r["addConditionalFormatRule"]["rule"]
                  for r in tracker.block_requests(7, NOV15, GOALS, 2) if "addConditionalFormatRule" in r]
         self.assertEqual(len(rules), 1)
         self.assertEqual(rules[0]["ranges"], [{"sheetId": 7, "startRowIndex": 15, "endRowIndex": 16,
-                                               "startColumnIndex": 1, "endColumnIndex": 8}])  # B16:H16
+                                               "startColumnIndex": 2, "endColumnIndex": 9}])  # C16:I16
         scale = rules[0]["gradientRule"]
         self.assertEqual([scale[p]["value"] for p in ("minpoint", "midpoint", "maxpoint")],
-                         ["0", "=$AA$1/2", "=$AA$1"])
+                         ["0", "=$AB$1/2", "=$AB$1"])
         self.assertEqual(rules[0]["gradientRule"], tracker._gradient({})["gradientRule"])
+
+    def test_rules_put_back_after_every_insert(self):
+        """An insert leaves a rule's formula a row off its range, so every week and month that
+        goes in puts all the Tracker rules back (the column-wide ones, each block's own)."""
+        with FakeSheet() as sheet:
+            with mock.patch.object(tracker, "tracker_rules", return_value=[]) as rules:
+                tracker.ensure_month(NOV15)
+                tracker.ensure_week(NOV15)
+                tracker.ensure_week(NOV22)
+                self.assertFalse(tracker.ensure_week(NOV22))
+            self.assertEqual(rules.call_count, 3)
+            grid = rules.call_args.args[1]
+            self.assertEqual([b["sunday"] for b in tracker.blocks(grid)], [NOV22, NOV15])
+
+    def test_column_rules_start_on_row_2(self):
+        with mock.patch.object(tracker, "_rules", side_effect=lambda t, *specs: list(specs)):
+            specs = tracker.tracker_rules(0, [])
+        self.assertEqual([s[0]["startRowIndex"] for s in specs], [1] * 6)
+        self.assertEqual(specs[0][1], '=AND($B2="Week accuracy",ISNUMBER(C2),C2>=$E2)')
+        self.assertEqual(specs[4][1], '=V2="–"')
 
     def test_setup_re_adds_every_blocks_rule(self):
         with FakeSheet() as sheet:
@@ -288,20 +352,31 @@ class AutoTicks(unittest.TestCase):
 
 class Goals(unittest.TestCase):
     def test_parse_goals_tab(self):
-        grid = [["Daily goals", "Jarvis ticks it from", "", "Weekly goals", "Target / week", "",
-                 "Setting", "Value"],
-                ["read 10 min", "", "", "gym", 3, "", "Target accuracy", 0.75],
-                ["", "", "", "cardio", 2, "", "Up by", 0.375],  # 9:00 AM
-                ["bed before 12:30", "goodnight", "", "", "", "", "Bed by", "1:00 AM"],
-                ["up before 8:45", "morning alarm", "", "nap", "", "", "Phone screen time limit "
-                 "(hours)", 3],
-                ["screen", "screen time"]]
+        grid = [["Weight", "Daily goals", "Jarvis ticks it from", "Bonus", "", "Weight",
+                 "Weekly goals", "Target / week", "", "Setting", "Value"],
+                [2, "read 10 min", "", 0.1, "", 3, "gym", 3, "", "Target accuracy", 0.75],
+                ["", "", "", "", "", "", "cardio", 2, "", "Up by", 0.375],  # 9:00 AM
+                [1, "bed before 12:30", "goodnight", "", "", "", "", "", "", "Bed by", "1:00 AM"],
+                [-1, "up before 8:45", "morning alarm", "", "", "", "nap", "", "",
+                 "Phone screen time limit (hours)", 3],
+                [0, "screen", "screen time"],
+                ["x", "make bed"],
+                [0, "5 min stretching", "", 0.1],
+                [0, "plank", "", 8]]
         goals = tracker.parse_goals(grid)
-        self.assertEqual(goals["daily"], [("read 10 min", ""), ("bed before 12:30", "bed"),
-                                          ("up before 8:45", "wake"), ("screen", "screen")])
-        self.assertEqual(goals["weekly"], [("gym", 3), ("cardio", 2)])  # no target: left out
+        self.assertEqual(goals["daily"], [("read 10 min", "", 2, 0),  # a bonus only at weight 0
+                                          ("bed before 12:30", "bed", 1, 0),
+                                          ("up before 8:45", "wake", 2, 0),  # negative: 2
+                                          ("screen", "screen", 0, 0.05),  # weight 0, blank: 5%
+                                          ("make bed", "", 2, 0), ("5 min stretching", "", 0, 0.1),
+                                          ("plank", "", 0, 0.08)])  # 8 = 8%
+        self.assertEqual(goals["weekly"], [("gym", 3, 3), ("cardio", 2, 2)])  # no target: left out
         self.assertEqual((goals["target"], goals["up_by"], goals["bed_by"], goals["screen_hours"]),
                          (0.75, time(9), time(1), 3.0))
+
+    def test_weights(self):
+        self.assertEqual([tracker.weight(v) for v in (2, 1, 3, 0, 1.5, "", "x", -1, True)],
+                         [2, 1, 3, 0, 1.5, 2, 2, 2, 2])
 
     def test_times(self):
         self.assertEqual(tracker._time("8:45 AM", None), time(8, 45))
@@ -310,7 +385,7 @@ class Goals(unittest.TestCase):
         self.assertEqual(tracker._time(0.0208333333, None), time(0, 30))
 
     def test_matching_names(self):
-        names = [g for g, _ in GOALS["daily"]] + [g for g, _ in GOALS["weekly"]]
+        names = [g[0] for g in GOALS["daily"] + GOALS["weekly"]]
         self.assertEqual(tracker.match("Gym", names), "gym")
         self.assertEqual(tracker.match("chinese", names), "10 min chinese")
         self.assertEqual(tracker.match("supplements", names), "take supplements")
@@ -340,7 +415,7 @@ class Rollover(unittest.TestCase):
     def test_goals_tab_changes_only_the_next_week(self):
         with FakeSheet() as sheet:
             tracker.ensure_week(NOV15)
-            sheet.goals = dict(GOALS, weekly=[("gym", 4), ("cook performative dinner", 1)],
+            sheet.goals = dict(GOALS, weekly=[("gym", 4, 2), ("cook performative dinner", 1, 2)],
                                target=0.9)
             tracker.ensure_week(NOV22)
             self.assertEqual([g["name"] for g in sheet.block(NOV15)["weekly"]],
@@ -349,6 +424,70 @@ class Rollover(unittest.TestCase):
             self.assertEqual([g["name"] for g in new["weekly"]], ["gym", "cook performative dinner"])
             self.assertEqual(sheet.cell(new["weekly"][0]["row"], tracker.TARGET), 4)
             self.assertEqual(sheet.cell(new["accuracy"], tracker.SUN + 2), 0.9)
+
+    def test_weights_changed_in_a_block_carry_on(self):
+        goals = dict(GOALS, daily=[("study", "", 2, 0), ("read 10 min", "", 2, 0),
+                                   ("stretch", "", 0, 0.05), ("floss", "", 0, 0.05)],
+                     weekly=[("gym", 3, 2), ("cardio", 2, 2)])
+        with FakeSheet(goals) as sheet:
+            tracker.ensure_week(NOV15)
+            edits = {("study", 3), ("read 10 min", 1), ("stretch", 2), ("gym", 3), ("floss", "x")}
+            for name, w in edits:
+                sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, name)["row"], tracker.WEIGHT): w})
+            sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, "cardio")["row"], tracker.WEIGHT): ""})
+            tracker.ensure_week(NOV22)
+            weights = {n: sheet.goal(NOV22, n)["weight"]
+                       for n in ("study", "read 10 min", "stretch", "floss", "gym", "cardio")}
+            # edits kept (stretch now counts: no bonus); blank and text: the Goals tab's weight
+            self.assertEqual(weights, {"study": 3, "read 10 min": 1, "stretch": 2, "floss": 0,
+                                       "gym": 3, "cardio": 2})
+            self.assertEqual(sheet.goal(NOV22, "stretch")["bonus"], 0)
+            self.assertEqual(sheet.goal(NOV22, "floss")["bonus"], 0.05)
+            tracker.ensure_week(date(2026, 11, 29))  # and on to the week after
+            self.assertEqual(sheet.goal(date(2026, 11, 29), "study")["weight"], 3)
+
+    def test_goal_set_to_weight_0_keeps_a_bonus(self):
+        with FakeSheet() as sheet:
+            tracker.ensure_week(NOV15)
+            sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, "make bed")["row"], tracker.WEIGHT): 0})
+            tracker.ensure_week(NOV22)
+            self.assertEqual((sheet.goal(NOV22, "make bed")["weight"],
+                              sheet.goal(NOV22, "make bed")["bonus"]), (0, tracker.BONUS))
+
+    def test_new_renamed_and_removed_goals(self):
+        with FakeSheet() as sheet:
+            tracker.ensure_week(NOV15)
+            for name in ("study", "gym"):
+                sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, name)["row"], tracker.WEIGHT): 3})
+            daily = [d for d in GOALS["daily"] if d[0] != "make bed"]
+            daily[0] = ("Study!", "", 1, 0)  # same words, different case and marks: the same goal
+            daily.append(("meditate", "", 1, 0))  # new: the Goals tab's weight
+            sheet.goals = dict(GOALS, daily=daily, weekly=[("exercise", 3, 1), ("gym", 3, 1)])
+            tracker.ensure_week(NOV22)
+            new = sheet.block(NOV22)
+            self.assertEqual([(g["name"], g["weight"]) for g in new["daily"]][:1], [("Study!", 3)])
+            self.assertEqual(sheet.goal(NOV22, "meditate")["weight"], 1)
+            self.assertEqual([(g["name"], g["weight"]) for g in new["weekly"]],
+                             [("exercise", 1), ("gym", 3)])
+            self.assertNotIn("make bed", [g["name"] for g in new["daily"]])
+
+    def test_weight_comes_from_the_newest_earlier_block_with_the_goal(self):
+        with FakeSheet() as sheet:
+            tracker.ensure_week(NOV15)
+            sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, "gym")["row"], tracker.WEIGHT): 3})
+            sheet.goals = dict(GOALS, weekly=[("cardio", 2, 2)])  # gym gone for a week
+            tracker.ensure_week(NOV22)
+            sheet.goals = GOALS  # and back
+            tracker.ensure_week(date(2026, 11, 29))
+            self.assertEqual(sheet.goal(date(2026, 11, 29), "gym")["weight"], 3)
+
+    def test_first_week_and_missed_weeks_use_the_goals_tab(self):
+        with FakeSheet() as sheet:
+            tracker.ensure_week(NOV15)
+            self.assertEqual({g["weight"] for g in sheet.block(NOV15)["daily"]}, {2})
+            sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, "study")["row"], tracker.WEIGHT): 1})
+            tracker.ensure_week(date(2026, 12, 6))  # a whole week missed: the newest earlier one
+            self.assertEqual(sheet.goal(date(2026, 12, 6), "study")["weight"], 1)
 
     def test_check_survives_being_off_at_midnight(self):
         with FakeSheet() as sheet:
@@ -384,8 +523,8 @@ class Calendars(unittest.TestCase):
         self.assertEqual(rows[0][0], "November 2026")
         self.assertEqual(rows[1], ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
         self.assertEqual(len(rows), 2 + 5 + 1)  # a row per week, then a blank row
-        self.assertEqual(rows[4][0], '=IF(DATE(2026,11,15)>TODAY(),"–",IF(COUNTIF($M:$S,'
-                                     'DATE(2026,11,15))=0,"n/a",SUMIFS($B:$H,$M:$S,DATE(2026,11,15))))')
+        self.assertEqual(rows[4][0], '=IF(DATE(2026,11,15)>TODAY(),"–",IF(COUNTIF($N:$T,'
+                                     'DATE(2026,11,15))=0,"n/a",SUMIFS($C:$I,$N:$T,DATE(2026,11,15))))')
         self.assertEqual(rows[6][2:], [""] * 5)  # days outside the month: blank
         self.assertEqual(len(tracker.calendar_values(date(2026, 2, 1))), 2 + 4 + 1)
         self.assertEqual(len(tracker.calendar_values(date(2026, 5, 1))), 2 + 6 + 1)
@@ -441,21 +580,23 @@ class Notes(unittest.TestCase):
         with FakeSheet() as sheet:
             tracker.ensure_week(NOV15)
             grid, block = sheet.tabs[tracker.TRACKER], sheet.block(NOV15)
-            self.assertEqual(tracker.day_note(NOV15, block, grid), "Sun Nov 15: 0% (0/8)")
+            self.assertEqual(tracker.day_note(NOV15, block, grid), "Sun Nov 15: 0% (0 of 8 goals)")
             self.assertEqual(tracker.day_note(NOV15, None, grid), "")
 
     def test_ticks_update_notes(self):
         with FakeSheet() as sheet:
             tracker.ensure_month(NOV15)
             tracker.ensure_week(NOV15)
-            tracker.tick(["supplements", "read", "gym"])  # gym is weekly: not in the day score
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 25% (2/8)")
+            tracker.tick(["supplements", "read", "gym"])  # gym: weekly, its weight on top
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 38% (2 of 8 goals, +gym)")
+            tracker.tick(["gym"], done=False)
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 25% (2 of 8 goals)")
             tracker.tick(["read"], done=False)
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1/8)")
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1 of 8 goals)")
             tracker.set_screen_time(NOV15, 60)
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 25% (2/8)")
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 25% (2 of 8 goals)")
             tracker._tick_role("bed", NOV15)
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 38% (3/8)")
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 38% (3 of 8 goals)")
 
     def test_only_changes_written_and_none_ahead(self):
         with FakeSheet() as sheet:
@@ -465,12 +606,12 @@ class Notes(unittest.TestCase):
             self.assertEqual(tracker.refresh_notes(), 0)
             sheet.write(tracker.TRACKER, {(sheet.goal(NOV15, "make bed")["row"], tracker.SUN): True})
             self.assertEqual(tracker.refresh_notes(), 1)  # a tick by hand
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1/8)")
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1 of 8 goals)")
             self.assertIsNone(sheet.note(date(2026, 11, 16)))
             self.assertIsNone(sheet.note(date(2026, 11, 14)))
             sheet.today = date(2026, 11, 17)
             self.assertEqual(tracker.refresh_notes(), 2)
-            self.assertEqual(sheet.note(date(2026, 11, 17)), "Tue Nov 17: 0% (0/8)")
+            self.assertEqual(sheet.note(date(2026, 11, 17)), "Tue Nov 17: 0% (0 of 8 goals)")
 
     def test_last_month_in_the_first_week(self):
         with FakeSheet() as sheet:
@@ -481,8 +622,8 @@ class Notes(unittest.TestCase):
             sheet.write(tracker.TRACKER, {(sheet.goal(date(2026, 11, 29), "make bed")["row"],
                                            tracker.SUN + 1): True})  # Mon Nov 30, by hand
             tracker.refresh_notes()
-            self.assertEqual(sheet.note(date(2026, 11, 30)), "Mon Nov 30: 12% (1/8)")
-            self.assertEqual(sheet.note(date(2026, 12, 2)), "Wed Dec 2: 0% (0/8)")
+            self.assertEqual(sheet.note(date(2026, 11, 30)), "Mon Nov 30: 12% (1 of 8 goals)")
+            self.assertEqual(sheet.note(date(2026, 12, 2)), "Wed Dec 2: 0% (0 of 8 goals)")
             self.assertIsNone(sheet.note(date(2026, 12, 3)))
 
     def test_notes_move_with_their_calendar(self):
@@ -492,7 +633,7 @@ class Notes(unittest.TestCase):
             tracker.tick(["supplements"])
             sheet.today = date(2026, 12, 1)
             tracker.ensure_month(date(2026, 12, 1))  # November moves down under December
-            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1/8)")
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 12% (1 of 8 goals)")
             self.assertEqual(sheet.note(date(2026, 11, 16)), None)
             self.assertEqual(tracker.refresh_notes(), 6)  # Nov 16-21 are past now; Dec 1 has no block
 
@@ -571,6 +712,142 @@ class Ticking(unittest.TestCase):
             tracker._tick_role("bed", date(2026, 11, 20))
             self.assertIs(sheet.cell(sheet.goal(NOV15, "bed before 12:30")["row"],
                                      tracker.SUN + 5), True)
+
+
+class Bonuses(unittest.TestCase):
+    def test_block_keeps_the_bonus(self):
+        rows = tracker.block_values(NOV15, BONUSES, 2)
+        stretch = rows[10]  # row 12: after the daily goals, before the weekly heading
+        self.assertEqual(stretch[:3], [0, "5 min stretching", False])
+        self.assertEqual((stretch[tracker.DONE], stretch[tracker.DATES]), ("=COUNTIF(C12:I12,TRUE)/7", 0.05))
+        self.assertEqual(rows[11][tracker.NAME], "Weekly goals")
+        with FakeSheet(BONUSES) as sheet:
+            tracker.ensure_week(NOV15)
+            goal = sheet.goal(NOV15, "5 min stretching")
+        self.assertEqual((goal["weight"], goal["bonus"]), (0, 0.05))
+
+    def test_note_and_score(self):
+        with FakeSheet(BONUSES) as sheet:
+            tracker.ensure_month(NOV15)
+            tracker.ensure_week(NOV15)
+            tracker.tick(["read 10 min", "supplements"])
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 25% (2 of 8 goals)")
+            self.assertIn("ticked 5 min stretching", tracker.tick(["stretching"]))
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 30% (2 of 8 goals, +5% bonus)")
+            tracker.tick([g[0] for g in GOALS["daily"]])  # all of them: past 100%
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 105% (8 of 8 goals, +5% bonus)")
+            tracker.tick(["stretching"], done=False)
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 100% (8 of 8 goals)")
+
+    def test_everything_done_passes_100(self):
+        """Weekly goals ticked that day count on top of the daily ones, at their weight."""
+        goals = dict(BONUSES, weekly=[*GOALS["weekly"], ("nap", 1, 0)])  # weight 0: nothing
+        with FakeSheet(goals) as sheet:
+            tracker.ensure_month(NOV15)
+            tracker.ensure_week(NOV15)
+            tracker.tick([g[0] for g in GOALS["daily"]] + ["gym", "see friends", "cardio", "nap"])
+            # (16 + 3 x 2) / 16 = 137.5%; nap (weight 0) neither counts nor shows
+            self.assertEqual(sheet.note(NOV15),
+                             "Sun Nov 15: 138% (8 of 8 goals, +gym, +see friends, +cardio)")
+            tracker.tick(["stretching"])
+            self.assertEqual(sheet.note(NOV15),
+                             "Sun Nov 15: 142% (8 of 8 goals, +gym, +see friends, +cardio, +5% bonus)")
+
+    def test_no_weekly_goals(self):
+        scores = tracker.day_scores(2, 4, 11, None, 13, None)
+        self.assertNotIn("$M$13", scores[0])
+        self.assertEqual(len(scores), 7)
+
+    def test_maths(self):
+        """Day: (weights ticked + bonus x total) / total; week: + bonus x total x days / 7."""
+        total, ticked, days = 16, 10, 3
+        self.assertAlmostEqual((ticked + 0.05 * total) / total, ticked / total + 0.05)
+        week = (ticked / 7 + 0.05 * total * days / 7) / (total + 6)
+        self.assertAlmostEqual(week, (10 / 7 + 2.4 / 7) / 22)
+
+
+class Lectures(unittest.TestCase):
+    def lectures(self, sheet, column=tracker.SUN):
+        return [sheet.cell(sheet.goal(NOV15, f"study lecture {n}")["row"], column) for n in range(1, 6)]
+
+    def extra(self, sheet, column=tracker.SUN):
+        return sheet.cell(sheet.block(NOV15)["extra"]["row"], column)
+
+    def test_counts_tick_the_next_ones(self):
+        with FakeSheet(LECTURES) as sheet:
+            tracker.ensure_week(NOV15)
+            self.assertEqual(tracker.tick(["2 lectures"]),
+                             "Sun Nov 15: ticked study lecture 1; ticked study lecture 2.")
+            self.assertEqual(self.lectures(sheet), [True, True, False, False, False])
+            tracker.tick(["studied one more lecture"])
+            self.assertEqual(self.lectures(sheet), [True, True, True, False, False])
+            self.assertIn("ticked study lecture 5", tracker.tick(["lecture 5"]))  # by number
+
+    def test_past_the_last_one_goes_to_extra(self):
+        with FakeSheet(LECTURES) as sheet:
+            tracker.ensure_week(NOV15)
+            reply = tracker.tick(["7 lectures"])
+            self.assertTrue(reply.endswith("ticked study lecture 5; extra lectures now 2."), reply)
+            self.assertEqual(self.lectures(sheet), [True] * 5)
+            self.assertEqual(self.extra(sheet), 2)
+            tracker.tick(["2 more lectures"])
+            self.assertEqual(self.extra(sheet), 4)
+
+    def test_untick_takes_extra_first(self):
+        with FakeSheet(LECTURES) as sheet:
+            tracker.ensure_week(NOV15)
+            tracker.tick(["6 lectures"])
+            self.assertEqual(tracker.tick(["2 lectures"], done=False),
+                             "Sun Nov 15: unticked study lecture 5; extra lectures now 0.")
+            self.assertEqual(self.extra(sheet), "")
+            self.assertEqual(self.lectures(sheet), [True] * 4 + [False])
+
+    def test_not_a_series(self):
+        with FakeSheet(LECTURES):
+            tracker.ensure_week(NOV15)
+            self.assertIn("ticked make bed", tracker.tick(["make bed"]))
+            with self.assertRaises(ValueError):
+                tracker.tick(["lecture"])  # which one?
+            with self.assertRaises(ValueError):
+                tracker.tick(["2 swims"])
+        with FakeSheet():  # no numbered goals: a count is just a name that doesn't match
+            tracker.ensure_week(NOV15)
+            self.assertIn("ticked read 10 min", tracker.tick(["read 10 min"]))
+            with self.assertRaises(ValueError):
+                tracker.tick(["2 lectures"])
+
+    def test_extra_row_isnt_a_goal(self):
+        with FakeSheet(LECTURES) as sheet:
+            tracker.ensure_week(NOV15)
+            block = sheet.block(NOV15)
+            self.assertEqual([g["name"] for g in block["daily"]][5:], ["take supplements", "make bed"])
+            self.assertEqual(block["extra"]["word"], "lecture")
+            self.assertEqual([g["weight"] for g in block["daily"]], [2] * 5 + [1, 3])
+
+    def test_weighted_note_past_100(self):
+        with FakeSheet(LECTURES) as sheet:
+            tracker.ensure_month(NOV15)
+            tracker.ensure_week(NOV15)
+            tracker.tick(["make bed"])  # weight 3 of 14
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 21% (1 of 7 goals)")
+            tracker.tick(["7 lectures", "supplements"])  # (14 + 2 extra x 1) / 14
+            self.assertEqual(sheet.note(NOV15), "Sun Nov 15: 114% (7 of 7 goals)")
+
+    def test_extra_row_takes_whole_numbers(self):
+        requests = tracker.block_requests(0, NOV15, LECTURES, 2)
+        rules = [r["setDataValidation"] for r in requests if "setDataValidation" in r
+                 and r["setDataValidation"]["range"]["startRowIndex"] == 8]  # row 9
+        whole, weight = rules
+        # checkboxes around it, never on it (they'd write FALSE in its cells)
+        boxes = [(r["setDataValidation"]["range"]["startRowIndex"], r["setDataValidation"]["range"]["endRowIndex"])
+                 for r in requests if "setDataValidation" in r
+                 and r["setDataValidation"].get("rule", {}).get("condition", {}).get("type") == "BOOLEAN"]
+        self.assertEqual(boxes, [(3, 8), (9, 11), (12, 15)])  # lectures, the 2 after it; weekly
+        self.assertEqual(whole["rule"]["condition"]["values"][0]["userEnteredValue"],
+                         "=OR(ISBLANK(C9),AND(ISNUMBER(C9),C9>=0,INT(C9)=C9))")
+        self.assertEqual((whole["range"]["startColumnIndex"], weight["range"]["startColumnIndex"]),
+                         (tracker.SUN, tracker.WEIGHT))
+        self.assertNotIn("rule", weight)  # no weight for it
 
 
 class ScreenTime(unittest.TestCase):

@@ -319,9 +319,35 @@ def _maybe(site, path, **params):
 
 
 def _submitted(course, folder_id):
+    """Whether the folder has a submission. In a group folder the entry is the group's, so a
+    group member's submission counts too."""
     entries = _maybe(course["site"],
                      f"/d2l/api/le/{LE}/{course['id']}/dropbox/folders/{folder_id}/submissions/mysubmissions/")
     return bool(entries and any(e.get("Submissions") for e in entries))
+
+
+def _quiz_done(course, quiz_id):
+    """Whether the owner has finished an attempt at a quiz, read off its summary page
+    ("Attempts Allowed - 2, Completed - 1"): the API's attempt list is for instructors only.
+    None if the page can't be had or doesn't say."""
+    try:
+        page = course["site"].get("/d2l/lms/quizzing/user/quiz_summary.d2l", raw=True,
+                                  qi=quiz_id, ou=course["id"])
+    except requests.RequestException as e:
+        log.warning("quiz %s summary unavailable: %s", quiz_id, e)
+        return None
+    m = re.search(r"Completed\s*-\s*(\d+)", _plain(page.text))
+    return int(m[1]) > 0 if m else None
+
+
+_checks = {}  # due_items id -> (check, course, folder or quiz id), for submitted()
+
+
+def submitted(item):
+    """Whether a due_items item is handed in, asked of the site again now (for a reminder about
+    to go out) rather than taken from the list: True/False, or None if it can't be told."""
+    found = _checks.get(item["id"])
+    return found[0](*found[1:]) if found else item["submitted"]
 
 
 def _uid(course):
@@ -332,13 +358,14 @@ def _uid(course):
 def due_items(start, end):
     """Dated work this term between start and end, from each course's calendar, assignment
     folders and quizzes on every signed-in site: [{"course", "code", "title", "when", "kind",
-    "id", "submitted"}] (code is e.g. 'ELEC 353'),
-    sorted by time. submitted is True/False for assignments, None otherwise. Courses can
+    "id", "submitted"}] (code is e.g. 'ELEC 353'), sorted by time. submitted is True/False
+    for assignments (a group member's submission counts) and quizzes (an attempt finished),
+    None for calendar events or when the quiz page doesn't say. Courses can
     switch any of these tools off, and some carry stale dates copied from past years, hence
     the date filter here rather than trusting the API's."""
     items = {}
 
-    def add(course, key, title, when, kind, folder=None):
+    def add(course, key, title, when, kind, check=None):
         if not when:
             return
         when = _time(when)
@@ -346,7 +373,7 @@ def due_items(start, end):
         if start <= when <= end and key not in items:
             items[key] = {"course": course["name"], "code": short_code(course),
                           "title": title.strip(), "when": when,
-                          "kind": kind, "id": key, "folder": (course, folder) if folder else None}
+                          "kind": kind, "id": key, "check": check and (check[0], course, check[1])}
 
     def lists(c):
         base = f"/d2l/api/le/{LE}/{c['id']}"
@@ -357,9 +384,11 @@ def due_items(start, end):
     with ThreadPoolExecutor(max_workers=8) as pool:
         for c, (folders, quizzes, events) in [(c, lists(c)) for c in courses()]:
             for f in folders.result() or []:
-                add(c, f"dropbox{f['Id']}", f["Name"], f.get("DueDate"), "assignment", f["Id"])
+                add(c, f"dropbox{f['Id']}", f["Name"], f.get("DueDate"), "assignment",
+                    (_submitted, f["Id"]))
             for q in (quizzes.result() or {}).get("Objects", []):
-                add(c, f"quiz{q['QuizId']}", q["Name"], q.get("DueDate") or q.get("EndDate"), "quiz")
+                add(c, f"quiz{q['QuizId']}", q["Name"], q.get("DueDate") or q.get("EndDate"), "quiz",
+                    (_quiz_done, q["QuizId"]))
             for ev in events.result() or []:
                 linked = ev.get("AssociatedEntity") or {}
                 if "Dropbox" in (linked.get("AssociatedEntityType") or ""):
@@ -367,9 +396,11 @@ def due_items(start, end):
                 add(c, f"event{ev['CalendarEventId']}", ev["Title"],
                     ev.get("StartDateTime") or ev.get("EndDateTime"), "event")
         found = sorted(items.values(), key=lambda i: i["when"])
-        checks = [pool.submit(_submitted, *i["folder"]) if i["folder"] else None for i in found]
+        checks = [pool.submit(*i["check"]) if i["check"] else None for i in found]
         for i, check in zip(found, checks):
-            del i["folder"]
+            if i["check"]:
+                _checks[i["id"]] = i["check"]
+            del i["check"]
             i["submitted"] = check.result() if check else None
     return found
 
@@ -577,6 +608,24 @@ def onq_syllabus(course):
     cut = len(text) > MAX_SYLLABUS
     return (CONTENT + f"{c['name']} syllabus ({title}):\n" + text[:MAX_SYLLABUS]
             + ("\n[...cut off]" if cut else ""))
+
+
+@tool("Read a course's syllabus for its graded deliverables and due dates, and add the ones "
+      "still to come that aren't there yet to the owner's todo list (work to hand in) and "
+      "calendar (tests written in person). New courses are scanned by themselves at the start "
+      "of a semester; use this when the owner asks for one (again). Posts what it added in "
+      "Discord.",
+      course={"type": "string", "description": "Course code or name, e.g. 'COMM 301'"})
+def scan_syllabus(course):
+    from jarvis import proactive, syllabus_scan  # they import this module
+    c = _course(course)
+    state = proactive._load()
+    picks = syllabus_scan.scan(c, state, datetime.now(TZ))
+    proactive._save(state)
+    return {"added_todos": [t["title"] + (f" (due {t['due']})" if t["due"] else "") for t in picks["todos"]],
+            "added_events": [f"{e['title']} ({e['start']}, {e['calendar']})" for e in picks["events"]],
+            "no_fixed_date": picks["unclear"],
+            "note": "Past or duplicate picks were skipped when adding; Discord has the exact list."}
 
 
 def _content(course):

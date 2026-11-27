@@ -52,6 +52,19 @@ class Alerts(Dnd):
         voice.say("Sir, your tea timer is done.")
         self.assertEqual(self.spoken, ["Sir, your tea timer is done."])
 
+    def test_queued_for_the_voice_loop_once_running(self):
+        """So the voice loop says it, listening for stop."""
+        self.dnd(False)
+        with mock.patch.object(voice, "_wake", object()), \
+                mock.patch.object(voice, "_alerts", voice.queue.Queue()), \
+                mock.patch.object(voice, "_speak", return_value=(0.0, True)) as speak:
+            voice.say("Sir, a reminder: lab report due tonight.")
+            self.assertEqual(self.spoken, [])
+            mic = mock.Mock()
+            self.assertTrue(voice._speak_alerts(mic))  # stopped
+            speak.assert_called_once_with(mic, ["Sir, a reminder: lab report due tonight."])
+            self.assertTrue(voice._alerts.empty())
+
 
 class Terminal(unittest.TestCase):
     """`jarvis -a`: the reply is queued on the answer channel; a plain alert isn't."""

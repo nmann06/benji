@@ -16,17 +16,23 @@ from 3:00 to 4:45), which restarts the machine when it exits 0. It says no unles
 - no alarm in the next ALARM_MARGIN minutes (its briefing is written before it) and no timer
   running out in the next TIMER_MARGIN (running timers are saved and come back by themselves).
 
-Then it writes REOPEN: every tmux session's windows (folder, and the Jarvis window's conversation
-in it) plus Jarvis windows opened outside tmux, which come back in tmux sessions of their own.
-At boot, deploy/jarvis-reopen.service runs `reopen`: the same tmux sessions, each Jarvis window
-reopened on its conversation with `jarvis -r <id>` (manager threads come back with it).
-`tmux attach -t <name>` (or `tmux ls`) finds them.
+Then it writes REOPEN: the Jarvis windows in the jarvis tmux (`tmux -L jarvis`, which jarvis-code
+starts over ssh: attached or detached, session names jarvis-1, jarvis-2...), every session of
+the owner's own tmux (folder, and the Jarvis window's conversation in it), and Jarvis windows
+opened outside tmux, which come back in tmux sessions of their own.
+At boot, deploy/jarvis-reopen.service runs `reopen`: the jarvis tmux sessions come back on that
+socket under the same names, started as jarvis_code/detach.py starts them, so `jarvis attach`
+finds them; the owner's own sessions come back as they were (`tmux attach -t <name>`). Each
+Jarvis window is reopened on its conversation with `jarvis -r <id>` (manager threads come back
+with it; nothing is sent, so no turn starts). A window that won't open doesn't stop the others.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -45,6 +51,7 @@ ALARM_MARGIN = 60   # minutes
 TIMER_MARGIN = 15   # minutes
 REOPEN_MAX_AGE = 6 * 3600  # seconds: an older REOPEN is from a restart that didn't happen
 NOT_NOW = 3
+JARVIS_SOCKET = "jarvis"  # detach.SOCKET: `tmux -L jarvis`
 
 
 def log(text):
@@ -160,12 +167,16 @@ def tmux_panes():
 
 
 def layout(states):
-    """What REOPEN holds: [{"session": name, "windows": [{"cwd", "jarvis": None or session id}]}]."""
+    """What REOPEN holds: [{"session": name, "windows": [{"cwd", "jarvis": None or session id}]}],
+    with "socket": "jarvis" on the sessions of the jarvis tmux (jarvis_code/detach.py)."""
     jarvis_in = {}  # pane id -> the window's state
+    in_jarvis_tmux = {}  # session name -> the window's state
     outside = []
     panes = tmux_panes()
     for state in states:
-        if state.get("tmux") in panes:
+        if state.get("detached_tmux"):
+            in_jarvis_tmux[state["detached_tmux"]] = state
+        elif state.get("tmux") in panes:
             jarvis_in[state["tmux"]] = state
         else:
             outside.append(state)
@@ -183,6 +194,9 @@ def layout(states):
         while name in sessions:
             name += "x"
         out.append({"session": name, "windows": [{"cwd": state["cwd"], "jarvis": state.get("session") or ""}]})
+    for name, state in sorted(in_jarvis_tmux.items()):
+        out.append({"session": name, "socket": JARVIS_SOCKET,
+                    "windows": [{"cwd": state["cwd"], "jarvis": state.get("session") or ""}]})
     return out
 
 
@@ -236,6 +250,71 @@ def command(window):
     return shlex.join([os.path.join(WRAPPER, "jarvis-code"), *resume])
 
 
+def detach_module():
+    """jarvis_code/detach.py, loaded from its file (it's standard library only; importing the
+    package would pull in the whole window)."""
+    spec = importlib.util.spec_from_file_location("jarvis_detach", os.path.join(WRAPPER, "jarvis_code", "detach.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def window_environment():
+    """What a window opened at boot runs with: this service's environment is bare, so what
+    jarvis-code had from a login over ssh is put back (claude in ~/.local/bin, truecolor)."""
+    env = dict(os.environ)
+    path = [p for p in env.get("PATH", "").split(":") if p]
+    for p in ("/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", os.path.join(HOME, ".local", "bin")):
+        if p not in path:
+            path.insert(0, p)
+    env["PATH"] = ":".join(path)
+    env.setdefault("HOME", HOME)
+    env.setdefault("USER", os.environ.get("LOGNAME") or os.path.basename(HOME))
+    env.setdefault("LOGNAME", env["USER"])
+    env.setdefault("LANG", "en_US.UTF-8")
+    env.setdefault("COLORTERM", "truecolor")
+    env.setdefault("SSH_CONNECTION", "reopened 0 reopened 0")  # the window was over ssh to be detachable
+    return env
+
+
+def reopen_jarvis_tmux(entry):
+    """A window of the jarvis tmux, back under its name on that socket."""
+    detach = detach_module()
+    scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect"] if shutil.which("systemd-run") else []
+    env = window_environment()
+    name = entry["session"]
+    for window in entry["windows"][:1]:  # a session there is one window
+        cwd = window["cwd"] if os.path.isdir(window["cwd"]) else HOME
+        args = ["-r", window["jarvis"]] if window["jarvis"] else []
+        detach.revive(name, cwd, args, env, scope)
+        log(f"reopened {name} on the jarvis tmux: {cwd}" + (f" (-r {window['jarvis']})" if args else ""))
+
+
+def reopen_own_tmux(entry):
+    name = entry["session"]
+    if tmux("has-session", "-t", f"={name}").returncode == 0:
+        log(f"tmux session {name} is already there")
+        return
+    for i, window in enumerate(entry["windows"]):
+        cwd = window["cwd"] if os.path.isdir(window["cwd"]) else HOME
+        if i == 0:
+            # In a scope of its own, so the tmux server outlives this oneshot service.
+            made = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                                   "tmux", "new-session", "-d", "-P", "-F", "#{pane_id}",
+                                   "-s", name, "-c", cwd], capture_output=True, text=True)
+        else:
+            made = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", f"={name}:", "-c", cwd)
+        pane = made.stdout.strip()
+        if made.returncode or not pane:
+            log(f"couldn't open a tmux window in {name}: {made.stderr.strip()}")
+            continue
+        run = command(window)
+        if run:
+            # Typed into the shell, as the owner would: closing the window leaves the shell.
+            tmux("send-keys", "-t", pane, run, "Enter")
+        log(f"reopened {name}: {cwd}" + (f" ({run})" if run else ""))
+
+
 def reopen():
     try:
         with open(REOPEN) as f:
@@ -248,29 +327,14 @@ def reopen():
         return 0
     if not wait_for_network():
         log("no network after 3 minutes; reopening the windows anyway")
-    for entry in plan["sessions"]:
-        name = entry["session"]
-        if tmux("has-session", "-t", f"={name}").returncode == 0:
-            log(f"tmux session {name} is already there")
-            continue
-        for i, window in enumerate(entry["windows"]):
-            cwd = window["cwd"] if os.path.isdir(window["cwd"]) else HOME
-            if i == 0:
-                # In a scope of its own, so the tmux server outlives this oneshot service.
-                made = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--collect",
-                                       "tmux", "new-session", "-d", "-P", "-F", "#{pane_id}",
-                                       "-s", name, "-c", cwd], capture_output=True, text=True)
+    for entry in plan.get("sessions", []):
+        try:
+            if entry.get("socket") == JARVIS_SOCKET:
+                reopen_jarvis_tmux(entry)
             else:
-                made = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", f"={name}:", "-c", cwd)
-            pane = made.stdout.strip()
-            if made.returncode or not pane:
-                log(f"couldn't open a tmux window in {name}: {made.stderr.strip()}")
-                continue
-            run = command(window)
-            if run:
-                # Typed into the shell, as the owner would: closing the window leaves the shell.
-                tmux("send-keys", "-t", pane, run, "Enter")
-            log(f"reopened {name}: {cwd}" + (f" ({run})" if run else ""))
+                reopen_own_tmux(entry)
+        except Exception as err:  # one that won't open shouldn't stop the rest
+            log(f"couldn't reopen {entry.get('session')}: {err}")
     return 0
 
 
@@ -280,6 +344,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="check: say what it would do (ignoring uptime), save nothing")
     args = parser.parse_args()
+    for name in ("TMUX", "TMUX_PANE"):  # run from inside a window, plain tmux would mean that window's server
+        os.environ.pop(name, None)
     return check(args.dry_run) if args.action == "check" else reopen()
 
 

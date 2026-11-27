@@ -804,7 +804,7 @@ def _hf_cache():
 
 
 def _check_models(values):
-    fix = ("Run `deploy/install.sh` again: it downloads whatever is missing (the speech voice, the "
+    fix = ("Run `deploy/install.sh` again: it downloads whatever is missing (the speech voices, the "
            "\"stop\" listener, the wake word and the Whisper model).")
     missing = []
     piper = ROOT / (values.get("PIPER_VOICE") or "models/piper/en_GB-alan-medium.onnx")

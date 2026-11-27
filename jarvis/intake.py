@@ -258,11 +258,11 @@ def _when(text, now):
     return (f"{when:%Y-%m-%d %H:%M}" if timed else f"{when:%Y-%m-%d}"), when
 
 
-def add(picks, s, now):
+def add(picks, s, now, limit=MAX_ADDS, heading="📥 Added to your todo list and calendar:"):
     added, posted = s.setdefault("added", []), []
     for t in picks["todos"]:
         due = _when(t["due"], now) if t["due"].strip() else ("", None)
-        if due is None or len(posted) >= MAX_ADDS:
+        if due is None or len(posted) >= limit:
             continue  # past due, or enough for one run
         try:
             trello.trello_add_card("", TODO_LIST, t["title"], due[0])
@@ -275,7 +275,7 @@ def add(picks, s, now):
                       "source": t["source"]})
     for e in picks["events"]:
         start = _when(e["start"], now)
-        if start is None or len(posted) >= MAX_ADDS:
+        if start is None or len(posted) >= limit:
             continue
         timed = " " in start[0]
         calendar = e["calendar"] if e["calendar"] in CALENDARS else config.ICLOUD_CALENDAR
@@ -293,7 +293,7 @@ def add(picks, s, now):
         added.append({"at": now.isoformat(), "what": f"event in {calendar}", "title": e["title"],
                       "when": start[0], "source": e["source"]})
     if posted:
-        notify.post("📥 Added to your todo list and calendar:\n" + "\n".join(posted))
+        notify.post(heading + "\n" + "\n".join(posted))
     finish(picks.get("done", []))
     date(picks.get("dates", []), now)
 

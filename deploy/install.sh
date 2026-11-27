@@ -21,6 +21,9 @@ CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 PIPEWIRE_DIR=$CONFIG/pipewire/pipewire.conf.d
 UNIT_DIR=$CONFIG/systemd/user
 PIPER_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium
+PIPER_ZH_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/main/zh/zh_CN/chaowen/medium
+G2PW_URL="https://huggingface.co/datasets/rhasspy/piper-checkpoints/resolve/main/zh/zh_CN/_resources/g2pw.tar.gz?download=true"
+BERT_BASE=https://huggingface.co/bert-base-chinese/resolve/main
 VOSK_URL=https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
 
 SKIP_PYTHON=0 SKIP_MODELS=0 WITH_BROWSER=0 NO_SYSTEMD=0
@@ -117,6 +120,33 @@ else
         download "$PIPER_BASE/en_GB-alan-medium.onnx.json" $voice.onnx.json
         download "$PIPER_BASE/en_GB-alan-medium.onnx" $voice.onnx
         did "voice downloaded (Piper en_GB-alan-medium)"
+    fi
+    zhvoice=models/piper/zh_CN-chaowen-medium
+    if [ -e $zhvoice.onnx ] && [ -e $zhvoice.onnx.json ]; then
+        kept "Mandarin voice (Piper zh_CN-chaowen-medium)"
+    else
+        download "$PIPER_ZH_BASE/zh_CN-chaowen-medium.onnx.json" $zhvoice.onnx.json
+        download "$PIPER_ZH_BASE/zh_CN-chaowen-medium.onnx" $zhvoice.onnx
+        did "Mandarin voice downloaded (Piper zh_CN-chaowen-medium)"
+    fi
+    # g2pW turns characters into pinyin for that voice. Kept in models/g2pW so it works offline:
+    # the model, its lookup tables (from the g2pw wheel, which is only unzipped: it needs torch) and
+    # the BERT tokenizer.
+    g2pw=models/g2pW
+    if [ -e $g2pw/g2pw.onnx ] && [ -e $g2pw/char_bopomofo_dict.json ] && [ -e $g2pw/bert-base-chinese/vocab.txt ]; then
+        kept "g2pW (Mandarin pronunciation)"
+    else
+        scratch=$(mktemp -d)
+        mkdir -p $g2pw/bert-base-chinese
+        download "$G2PW_URL" "$scratch/g2pw.tar.gz" && tar -xzf "$scratch/g2pw.tar.gz" -C $g2pw
+        python3 -m pip download --quiet --no-deps --disable-pip-version-check g2pw==0.1.2 -d "$scratch" \
+            && python3 -m zipfile -e "$scratch"/g2pw-*.whl "$scratch/wheel" \
+            && cp "$scratch"/wheel/g2pw/{bert-base-chinese_s2t_dict.txt,bopomofo_to_pinyin_wo_tune_dict.json,char_bopomofo_dict.json} $g2pw/
+        for f in vocab.txt tokenizer_config.json config.json tokenizer.json; do
+            download "$BERT_BASE/$f" $g2pw/bert-base-chinese/$f
+        done
+        rm -rf "$scratch"
+        did "g2pW downloaded (Mandarin pronunciation)"
     fi
     if [ -e models/vosk-model-small-en-us-0.15/am/final.mdl ]; then
         kept "stop-word listener (Vosk)"
