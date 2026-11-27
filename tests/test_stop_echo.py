@@ -1,4 +1,4 @@
-"""Telling the owner's "stop" from Jarvis's own voice while it talks (jarvis.voice).
+"""Telling the owner's "stop" from Benji's own voice while it talks (benji.voice).
 
 Usage: python -m unittest tests.test_stop_echo (Vosk and Whisper are faked; the replay of real
 saved clips is python -m tests.replay_stops)
@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from jarvis import events, voice
+from benji import events, voice
 from tests.test_events import FakeRecognizer, tone
 
 QUIET, LOUD = 1500, voice.LOUD_STOP + 1000
@@ -22,7 +22,7 @@ class OwnStop(unittest.TestCase):
         self.assertTrue(voice._own_stop("cancel", "Cancelled your eight o'clock today alarm."))
         self.assertTrue(voice._own_stop("stop", "Stopped, sir."))
         self.assertTrue(voice._own_stop("[unk] stop", "I've stopped, and I'm standing by."))
-        self.assertTrue(voice._own_stop("jarvis stop", "It's by the bus stop."))
+        self.assertTrue(voice._own_stop("benji stop", "It's by the bus stop."))
 
     def test_only_the_stop_word(self):
         # "it" and "that's" are in most replies: the owner's "stop it" mustn't be lost to them.
@@ -53,7 +53,7 @@ class IsEcho(unittest.TestCase):
         self.assertFalse(self.echo("Cancel", phrase="cancel"))
 
     def test_quiet_without_a_stop_word_is_not_a_stop(self):
-        # Whisper filling in on a scrap of echo: these all stopped Jarvis before.
+        # Whisper filling in on a scrap of echo: these all stopped Benji before.
         for whisper in ["Thank you.", "the cast.", "he's talking.", "constantly.", ""]:
             self.assertTrue(self.echo(whisper), whisper)
 
@@ -70,12 +70,12 @@ class IsEcho(unittest.TestCase):
         self.assertTrue(self.echo("stop them", sounds_like=True))
         self.assertFalse(self.echo("stop them", sounds_like=True, loudness=LOUD))
 
-    def test_jarvis_needs_vosk_or_loudness(self):
-        # Whisper's "Jarvis" hotword made "Jarvis" out of echoed "your alarm is set".
-        self.assertTrue(self.echo("Jarvis", phrase="enough"))
-        self.assertFalse(self.echo("Jardis, Jarvis", phrase="jarvis stop"))
-        self.assertFalse(self.echo("Jarvis", phrase="enough", loudness=LOUD))
-        self.assertTrue(self.echo("Jarvis", reply="I'm Jarvis, sir.", phrase="jarvis stop"))
+    def test_benji_needs_vosk_or_loudness(self):
+        # Whisper's "Benji" hotword made "Benji" out of echoed "your alarm is set".
+        self.assertTrue(self.echo("Benji", phrase="enough"))
+        self.assertFalse(self.echo("Jardis, Benji", phrase="benji stop"))
+        self.assertFalse(self.echo("Benji", phrase="enough", loudness=LOUD))
+        self.assertTrue(self.echo("Benji", reply="I'm Benji, sir.", phrase="benji stop"))
 
 
 class SoundsLike(unittest.TestCase):

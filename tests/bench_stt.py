@@ -13,7 +13,7 @@ from pathlib import Path
 
 from faster_whisper import WhisperModel
 
-from jarvis import config, stt, tts
+from benji import config, stt, tts
 
 SENTENCES = [
     "What time is it?",

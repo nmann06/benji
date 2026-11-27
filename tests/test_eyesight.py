@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jarvis import alarms, config, eyesight, notify, voice
-from jarvis.tools import dnd
+from benji import alarms, config, eyesight, notify, voice
+from benji.tools import dnd
 
 START = 1_000_000.0
 MIN = 60.0
@@ -45,7 +45,7 @@ class Phrases(unittest.TestCase):
     def test_on(self):
         for text in ["Eyesight", "eyesight mode", "Eyesight.", "Eye sight", "I sight", "Eyesight mode.",
                      "20 20 20", "twenty twenty twenty", "20-20-20", "2020 20", "Twenty-twenty-twenty.",
-                     "Hey Jarvis, eyesight", "turn on eyesight", "Turn on eyesight mode",
+                     "Hey Benji, eyesight", "turn on eyesight", "Turn on eyesight mode",
                      "start eyesight mode", "enable eyesight", "eyesight mode on", "eyesight on",
                      "turn eyesight mode on", "start 20 20 20", "turn on 20 20 20", "enable twenty "
                      "twenty twenty", "please start eyesight mode", "turn on the eyesight mode"]:
@@ -58,7 +58,7 @@ class Phrases(unittest.TestCase):
     def test_off(self):
         for text in ["eyesight off", "stop eyesight", "turn off eyesight", "Turn off eyesight mode.",
                      "disable 20 20 20", "eyesight mode off", "stop eyesight mode", "turn eyesight off",
-                     "Hey Jarvis, stop eyesight", "end eyesight mode", "turn off 20-20-20",
+                     "Hey Benji, stop eyesight", "end eyesight mode", "turn off 20-20-20",
                      "eye sight off", "stop twenty twenty twenty"]:
             self.assertEqual(eyesight.request(text), "off", text)
 
@@ -201,7 +201,7 @@ class Restart(Fake):
 
     def test_a_reminder_missed_while_off_is_skipped_not_said_late(self):
         self.say("eyesight", START)
-        self.assertFalse(eyesight.tick(START + 27 * MIN))  # Jarvis was down at 20
+        self.assertFalse(eyesight.tick(START + 27 * MIN))  # Benji was down at 20
         self.assertEqual(self.spoken, [])
         self.assertTrue(eyesight.tick(START + 40 * MIN))
 

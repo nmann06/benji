@@ -8,9 +8,9 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
-from jarvis import proactive, routines
-from jarvis.tools import onq
-from jarvis.tools.clock import TZ
+from benji import proactive, routines
+from benji.tools import onq
+from benji.tools.clock import TZ
 
 NIGHT = datetime(2026, 11, 23, 22, 0, tzinfo=TZ)
 DUE = NIGHT.replace(hour=23, minute=59, second=59)
@@ -134,7 +134,7 @@ class QuizPage(unittest.TestCase):
 def hold(channel="voice", now=NIGHT, work=(), handed_in=False):
     with mock.patch.object(proactive, "onq_items", lambda now, until: list(work)), \
             mock.patch.object(onq, "submitted", lambda i: handed_in), \
-            mock.patch("jarvis.routines.datetime") as dt:
+            mock.patch("benji.routines.datetime") as dt:
         dt.now.return_value = now
         dt.combine = datetime.combine
         dt.min = datetime.min

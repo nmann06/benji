@@ -1,8 +1,8 @@
-"""Send the owner a test alert through the bot, the way Jarvis's alerts are sent: an @mention in
+"""Send the owner a test alert through the bot, the way Benji's alerts are sent: an @mention in
 the DISCORD_CHANNEL channel (or a DM if there isn't one).
 
 Usage: python -m tests.discord_ping ["message"]   (DISCORD_MENTION=off to send without the @mention)
-Uses Discord's HTTP API only, so it works while the Jarvis service is running.
+Uses Discord's HTTP API only, so it works while the Benji service is running.
 """
 
 import asyncio
@@ -10,7 +10,7 @@ import sys
 
 import discord
 
-from jarvis import config
+from benji import config
 
 
 async def main(text):
@@ -36,4 +36,4 @@ async def main(text):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(" ".join(sys.argv[1:]) or "🔔 Test notification from Jarvis."))
+    asyncio.run(main(" ".join(sys.argv[1:]) or "🔔 Test notification from Benji."))

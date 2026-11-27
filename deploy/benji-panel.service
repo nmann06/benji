@@ -1,0 +1,12 @@
+[Unit]
+Description=Benji Panel (web UI and API for setting up and improving Benji)
+
+[Service]
+WorkingDirectory=%h/benji
+ExecStart=%h/benji/.venv/bin/python -m benji.panel
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

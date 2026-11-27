@@ -1,4 +1,4 @@
-"""The voice hooks (jarvis.events) and the small calls to them in the voice loop.
+"""The voice hooks (benji.events) and the small calls to them in the voice loop.
 
 Usage: python -m unittest tests.test_events (simulated audio: no mic, no speaker, no real socket
 path; Claude, Vosk and Whisper are faked)
@@ -18,7 +18,7 @@ from unittest import mock
 
 import numpy as np
 
-from jarvis import audio, events, tts, voice, wakeword
+from benji import audio, events, tts, voice, wakeword
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -94,7 +94,7 @@ class Mute(Hooks):
     def test_listens_if_alarm_check_fails(self):
         events.set_muted(True)
         with mock.patch.object(events, "_alarm_ringing", side_effect=RuntimeError("boom")):
-            with self.assertLogs("jarvis.events", "ERROR"):
+            with self.assertLogs("benji.events", "ERROR"):
                 self.assertTrue(events.mic_block(tone(5000)).all())
 
 
@@ -108,20 +108,20 @@ class NeverBreaks(Hooks):
         events._complained.clear()
         with mock.patch.object(events, "_publish", boom), mock.patch.object(events, "_states", None), \
                 mock.patch.object(events, "_scores", None), mock.patch.object(events, "_wakes", None), \
-                mock.patch.object(events, "_stops", None), self.assertLogs("jarvis.events", "ERROR"):
+                mock.patch.object(events, "_stops", None), self.assertLogs("benji.events", "ERROR"):
             for hook, args in calls:
                 hook(*args)  # no exception
 
     def test_bad_arguments_are_swallowed(self):
         events._complained.clear()
-        with self.assertLogs("jarvis.events", "ERROR"):
+        with self.assertLogs("benji.events", "ERROR"):
             events.wake_score("not a number", None)
             events.stop_event("stopped", score="nope")
 
     def test_mic_block_hands_back_the_block_on_failure(self):
         block = tone(3)
         events._complained.clear()
-        with mock.patch.object(events, "_ring", None), self.assertLogs("jarvis.events", "ERROR"):
+        with mock.patch.object(events, "_ring", None), self.assertLogs("benji.events", "ERROR"):
             self.assertIs(events.mic_block(block), block)
 
     def test_a_persistent_failure_is_logged_once_a_minute(self):
@@ -133,7 +133,7 @@ class NeverBreaks(Hooks):
 
     def test_start_failure_is_swallowed(self):
         events.stop()
-        with self.assertLogs("jarvis.events", "ERROR"):
+        with self.assertLogs("benji.events", "ERROR"):
             events.start(path="/proc/no/such/place/s.sock")
         self.assertIs(type(events.mic_block(tone())), np.ndarray)
 
@@ -141,7 +141,7 @@ class NeverBreaks(Hooks):
         # An earlier change shadowed a name in voice.py and crashed every voice turn: anything
         # assigned to "events" in a function makes it a local there.
         for name in ("voice", "audio", "wakeword", "tts"):
-            tree = ast.parse((ROOT / "jarvis" / f"{name}.py").read_text())
+            tree = ast.parse((ROOT / "benji" / f"{name}.py").read_text())
             for node in ast.walk(tree):
                 bound = isinstance(node, ast.Name) and node.id == "events" \
                     and isinstance(node.ctx, (ast.Store, ast.Del))
@@ -202,7 +202,7 @@ class SocketServer(Hooks):
         events.mic_block(tone(3277))
         state, level = self.lines(conn, 2)
         self.assertEqual((state["type"], state["state"]), ("state", "listening"))
-        self.assertEqual(set(level), {"type", "rms", "peak", "wake_score", "t"})
+        self.assertEqual(set(level), {"type", "rms", "peak", "wake_score", "wake_phrase", "t"})
         self.assertAlmostEqual(level["rms"], 0.1, places=2)
         self.assertAlmostEqual(level["peak"], 0.1, places=2)
         self.assertEqual(level["wake_score"], 0.25)
@@ -367,17 +367,23 @@ class StopDetection(Hooks):
 
     def test_stop_still_works_with_broken_hooks(self):
         events._complained.clear()
-        with mock.patch.object(events, "_stops", None), self.assertLogs("jarvis.events", "ERROR"):
+        with mock.patch.object(events, "_stops", None), self.assertLogs("benji.events", "ERROR"):
             self.assertTrue(self.listen("stop", whisper="Stop!").is_set())
 
 
 class Wake(Hooks):
     def word(self, scores):
-        word = wakeword.WakeWord.__new__(wakeword.WakeWord)
-        word._model = mock.Mock()
-        word._model.predict.side_effect = [{wakeword.MODEL: s} for s in scores]
-        word.preroll = wakeword.deque(maxlen=5)
-        return word
+        model = mock.Mock()
+        model.predict.side_effect = [{wakeword.MODEL: s} for s in scores]
+        models = Path(self.tmp.name) / "wakeword"  # no Benji models: hey_jarvis only
+        for patcher in (mock.patch.object(wakeword, "download_models"),
+                        mock.patch.object(wakeword, "_build", return_value=model),
+                        mock.patch.object(wakeword, "MODELS", models),
+                        mock.patch.object(wakeword, "THRESHOLDS", models / "thresholds.json"),
+                        mock.patch.object(wakeword.WakeWord, "_make_stopgap", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return wakeword.WakeWord()
 
     def test_scores_and_firing_recorded(self):
         word = self.word([np.float32(0.1), np.float32(0.3), np.float32(0.9)])
@@ -396,11 +402,11 @@ class Wake(Hooks):
         events._complained.clear()
         with mock.patch.object(wakeword.config, "WAKE_THRESHOLD", 0.5), \
                 mock.patch.object(events, "_scores", None), mock.patch.object(events, "_wakes", None), \
-                self.assertLogs("jarvis.events", "ERROR"):
+                self.assertLogs("benji.events", "ERROR"):
             self.assertEqual(word.heard(tone()), 0.9)
 
     def test_runs_without_start(self):
-        events.stop()  # python -m jarvis.wakeword
+        events.stop()  # python -m benji.wakeword
         block = tone()
         self.assertIs(events.mic_block(block), block)
         self.assertEqual(len(events._ring), 0)
@@ -443,8 +449,8 @@ class RunLoop(Hooks):
 
 class VoiceStillWorks(unittest.TestCase):
     def test_matchers(self):
-        self.assertTrue(voice.is_wake_only("Hey Jarvis?"))
-        self.assertFalse(voice.is_wake_only("Hey Jarvis, what time is it?"))
+        self.assertTrue(voice.is_wake_only("Hey Benji?"))
+        self.assertFalse(voice.is_wake_only("Hey Benji, what time is it?"))
         self.assertTrue(voice.local_answer("What time is it?").startswith("It's "))
         self.assertTrue(voice.local_answer("What's the date?").startswith("It's "))
         self.assertIsNone(voice.local_answer("What time is my class?"))
@@ -453,27 +459,27 @@ class VoiceStillWorks(unittest.TestCase):
 
 
 class SpokenReports(Hooks):
-    """"Hey Jarvis, false wake" and the rest: the Improve page's buttons, said aloud."""
+    """"Hey Benji, false wake" and the rest: the Improve page's buttons, said aloud."""
 
     def setUp(self):
         super().setUp()
-        from jarvis.panel import reports
+        from benji.panel import reports
         patcher = mock.patch.object(reports, "DATA", Path(self.tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_phrases(self):
-        said = {"False wake.": "false_wake", "Hey Jarvis, report a false wake": "false_wake",
-                "I didn't say Hey Jarvis.": "false_wake", "Missed wake.": "missed_wake",
+        said = {"False wake.": "false_wake", "Hey Benji, report a false wake": "false_wake",
+                "I didn't say Hey Benji.": "false_wake", "Missed wake.": "missed_wake",
                 "You misheard me.": "misheard", "You didn't stop.": "missed_stop",
                 "I said stop!": "missed_stop", "I didn't say stop.": "stopped_unprompted",
                 "Wrong answer.": "wrong_answer", "Ghostwake": "false_wake",
-                "Jarvis False wave": "false_wake", "Felswake": "false_wake",
+                "Benji False wave": "false_wake", "Felswake": "false_wake",
                 "Ghost wake.": "false_wake", "Mr. Wake": "missed_wake"}
         for text, kind in said.items():
             self.assertEqual(voice.report_request(text), kind, text)
             self.assertFalse(voice.is_cancel(text), text)
-        for text in ("I said Hey Jarvis.", "That's wrong, it's Tuesday.", "Stop.",
+        for text in ("I said Hey Benji.", "That's wrong, it's Tuesday.", "Stop.",
                      "Why did you stop the music?", "Cancel my alarm.",
                      "Play False Wave.", "Wake up."):
             self.assertIsNone(voice.report_request(text), text)
@@ -492,7 +498,7 @@ class SpokenReports(Hooks):
         self.assertEqual(missed["context"]["wakes"], [])
         self.assertEqual(missed["suggestion"]["key"], "WAKE_THRESHOLD")
         self.assertTrue(missed["has_audio"])
-        self.assertEqual(missed["note"], 'Said to Jarvis: "Missed wake."')
+        self.assertEqual(missed["note"], 'Said to Benji: "Missed wake."')
         self.assertEqual(false["suggestion"]["value"], "0.85")
         self.assertEqual(false["context"]["prompt"], "False wake.")
 

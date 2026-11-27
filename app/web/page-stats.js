@@ -187,7 +187,7 @@ export function mount(root) {
     const dl = d.map((x) => ({ label: fmtDate(x.date), full: fmtDay(x.date) }));
     const kindsSeen = KINDS.map(([k]) => k).filter((k) => d.some((x) => (x.reports || {})[k]));
     return [
-      { id: "activity", title: "Wakes and turns per day", sub: "A wake is Jarvis hearing “Hey Jarvis”; a turn is a full question and answer. Wakes with no turn were false alarms or cancelled.", kind: "columns", days: dl, fmt: fmtInt,
+      { id: "activity", title: "Wakes and turns per day", sub: "A wake is Benji hearing “Hey Benji”; a turn is a full question and answer. Wakes with no turn were false alarms or cancelled.", kind: "columns", days: dl, fmt: fmtInt,
         series: [{ name: "Wakes", slot: 1, values: d.map((x) => x.wakes) }, { name: "Turns", slot: 2, values: d.map((x) => x.turns) }] },
       { id: "latency", title: "How long answers take", sub: "Time from the end of your question to the start of the answer. Half of answers are faster than the median; nine in ten are faster than the slow line.", kind: "lines", days: dl, fmt: fmtSec,
         axisFmt: (v) => `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} s`,
@@ -217,7 +217,7 @@ export function mount(root) {
       tile("Wakes", fmtInt(sm.wakes), `last ${days} days`), tile("Turns", fmtInt(sm.turns), `last ${days} days`),
       tile("Median answer time", fmtSec(sm.latency_ms_p50), "half are faster"), tile("Slow answers (p90)", fmtSec(sm.latency_ms_p90), "nine in ten are faster")));
     if (!data.days.length || !data.days.some((x) => x.wakes || x.turns || Object.keys(x.reports || {}).length)) {
-      out.append(h("p", { class: "empty", text: "No activity recorded in this period yet. Wakes, turns and reports appear here as you use Jarvis." }));
+      out.append(h("p", { class: "empty", text: "No activity recorded in this period yet. Wakes, turns and reports appear here as you use Benji." }));
       return;
     }
     const all = specs();

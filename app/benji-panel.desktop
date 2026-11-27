@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Benji Panel
+Comment=Set up, configure and improve Benji
+# Edit Exec and Icon if you built somewhere else. To install: cp benji-panel.desktop ~/.local/share/applications/
+Exec=/home/nate/benji/app/dist/benji-panel/benji-panel
+Icon=/home/nate/benji/app/assets/benji-panel.png
+Terminal=false
+Categories=Utility;
+StartupWMClass=benji-panel

@@ -1,4 +1,4 @@
-"""Cancel phrases ("Hey Jarvis, never mind"): the matcher, and _answer saying nothing for them.
+"""Cancel phrases ("Hey Benji, never mind"): the matcher, and _answer saying nothing for them.
 
 Usage: python -m unittest tests.test_cancel (says nothing; Claude and the speaker are faked)
 """
@@ -6,28 +6,28 @@ Usage: python -m unittest tests.test_cancel (says nothing; Claude and the speake
 import unittest
 from unittest import mock
 
-from jarvis import voice
+from benji import voice
 
-CANCEL = ["Never mind.", "Nevermind", "Hey Jarvis, never mind.", "Jarvis, cancel.", "Cancel",
+CANCEL = ["Never mind.", "Nevermind", "Hey Benji, never mind.", "Benji, cancel.", "Cancel",
           "Cancel that.", "Oh, cancel that, sorry.", "Forget it.", "Forget about it",
-          "Actually, forget it.", "Um, never mind, sir.", "Stop.", "Hey Jarvis stop",
+          "Actually, forget it.", "Um, never mind, sir.", "Stop.", "Hey Benji stop",
           "Don't worry about it.", "Don't worry.", "It doesn't matter.", "Doesn't matter",
-          "No, never mind.", "Oh no, never mind then.", "Sorry, never mind, Jarvis.",
-          "OK Jarvis, cancel it please.", "Never mind, thanks.", "Actually I changed my mind.",
+          "No, never mind.", "Oh no, never mind then.", "Sorry, never mind, Benji.",
+          "OK Benji, cancel it please.", "Never mind, thanks.", "Actually I changed my mind.",
           "No.", "Nope", "Nothing.", "No, nothing.", "Nothing, sir.", "Not now.",
           "No thanks.", "Okay, never mind."]
 NOT = ["Cancel my alarm.", "Cancel my 7:30 alarm", "Never mind the weather, what time is it?",
        "Never mind that, play some music", "Stop the music", "Forget it, text Hyde instead",
        "Nothing is working", "No, I said Kingston", "Don't text him", "What's the time?",
-       "Hey Jarvis", "Jarvis", "Stop by the office tomorrow", "Cancel the meeting",
+       "Hey Benji", "Benji", "Stop by the office tomorrow", "Cancel the meeting",
        "No more music", "It doesn't matter what you think", "Continue", ""]
 # A bare thanks ends it too (the owner asked), even as an answer; not as what a text says.
-THANKS = ["Thank you.", "Thanks", "Thanks, Jarvis.", "Thank you so much.", "Okay, thanks.",
-          "Perfect, thank you.", "Great, thanks Jarvis.", "Cheers.", "That's all, thanks.",
+THANKS = ["Thank you.", "Thanks", "Thanks, Benji.", "Thank you so much.", "Okay, thanks.",
+          "Perfect, thank you.", "Great, thanks Benji.", "Cheers.", "That's all, thanks.",
           "Thanks a lot, sir.", "Got it, thanks.", "Thank you very much."]
 NOT_THANKS = ["Thanks, what's the weather tomorrow?", "Thank you for the reminder, set another",
               "Text Hyde thanks", "Thanks for nothing", "Tell him thanks", "I think so"]
-# Bare declines answer a question Jarvis asked ("Shall I send it?" "No."); real cancels don't.
+# Bare declines answer a question Benji asked ("Shall I send it?" "No."); real cancels don't.
 ANSWERS = ["No.", "Nope", "Nothing.", "No, nothing.", "Not now", "No thanks"]
 
 
@@ -53,9 +53,9 @@ class CancelMatcher(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(voice.is_cancel(text))
 
-    def test_thanks_stops_jarvis_talking(self):
-        """Heard by Vosk while Jarvis talks, it's a stop phrase; Whisper's word confirms it."""
-        for heard in ["thank you", "thank jarvis", "okay thank sir", "it yes sir thank you"]:
+    def test_thanks_stops_benji_talking(self):
+        """Heard by Vosk while Benji talks, it's a stop phrase; Whisper's word confirms it."""
+        for heard in ["thank you", "thank benji", "okay thank sir", "it yes sir thank you"]:
             with self.subTest(heard=heard):
                 self.assertIsNotNone(voice._stop_in(heard))
         self.assertEqual(voice._stop_in("a thank so"), "thank")  # "I think so": it must be loud
@@ -82,8 +82,8 @@ class CancelMatcher(unittest.TestCase):
                 self.assertTrue(voice.is_cancel(text, answering=True))
 
     def test_other_matchers_unchanged(self):
-        self.assertTrue(voice.is_wake_only("Hey Jarvis?"))
-        self.assertFalse(voice.is_wake_only("Hey Jarvis, never mind"))
+        self.assertTrue(voice.is_wake_only("Hey Benji?"))
+        self.assertFalse(voice.is_wake_only("Hey Benji, never mind"))
         self.assertIsNotNone(voice.local_answer("What time is it?"))
         self.assertIsNone(voice.local_answer("Never mind"))
 
@@ -121,7 +121,7 @@ class Answer(unittest.TestCase):
 
     def test_never_mind_says_nothing(self):
         voice._texting, voice._awaiting_please = "Hyde", {"asks": 1, "request": "text Hyde"}
-        answered, turn = self.answer("Hey Jarvis, never mind.", follow_up=True)
+        answered, turn = self.answer("Hey Benji, never mind.", follow_up=True)
         self.assertIs(answered, False)
         self.assertEqual(turn.outcome, "cancelled")
         self.assertIsNone(voice._texting)
@@ -131,7 +131,7 @@ class Answer(unittest.TestCase):
 
     def test_thanks_says_nothing(self):
         voice._last_reply = "It's two degrees and sunny, sir."
-        answered, turn = self.answer("Thanks, Jarvis.", follow_up=True)
+        answered, turn = self.answer("Thanks, Benji.", follow_up=True)
         self.assertIs(answered, False)
         self.assertEqual(turn.outcome, "cancelled")
         voice._speak.assert_not_called()

@@ -1,20 +1,20 @@
-# Add Jarvis to nathanielmann.ca/projects
+# Add Benji to nathanielmann.ca/projects
 
 Instructions for an AI agent adding this project to the Projects page of Nathaniel's site.
-You're connecting over SSH to the laptop Jarvis runs on (`hyde`). The website's source code
-is **not** on this laptop. Use this machine only to read facts about Jarvis, and make the
+You're connecting over SSH to the laptop Benji runs on (`hyde`). The website's source code
+is **not** on this laptop. Use this machine only to read facts about Benji, and make the
 site change wherever the site's repo lives.
 
 ## Rules on this laptop
 
-Jarvis is running live here (systemd user service `jarvis`), so:
+Benji is running live here (systemd user service `benji`), so:
 
-- **Read only.** Don't edit, commit or push anything in `~/jarvis` or `~/jarvis-project-mode`.
-- **Don't stop or restart** the service, and don't run Jarvis modules: they use the mic and
+- **Read only.** Don't edit, commit or push anything in `~/benji` or `~/benji-project-mode`.
+- **Don't stop or restart** the service, and don't run Benji modules: they use the mic and
   speakers, the Discord bot and paid APIs.
 - **Don't open secrets:** `.env`, `.google_token.json`, `google_client.json`,
   `~/.git-credentials`, or anything in `data/` (login cookies, notes, email-related state).
-- **Good sources:** `README.md`, `git log`, and the code in `jarvis/`.
+- **Good sources:** `README.md`, `git log`, and the code in `benji/`.
 
 ## Match the existing entries
 
@@ -29,18 +29,18 @@ The page lists five projects. Each entry has this structure, in this order:
 7. Link buttons, where there are any, labelled like `GitHub ↗`
 
 Copy the markup and styling of an existing entry with a GitHub link (Lettuce or Square Game)
-rather than writing new styles. Add Jarvis as **06**, at the end, unless the site's source
+rather than writing new styles. Add Benji as **06**, at the end, unless the site's source
 clearly orders projects another way (for example by date). Projects don't have their own
 detail pages, so don't make one.
 
 ## The entry
 
 - **Index / category:** `06 / VOICE ASSISTANT`
-- **Title:** Jarvis
-- **Subtitle:** My own "Hey Jarvis" voice assistant
+- **Title:** Benji
+- **Subtitle:** My own "Hey Benji" voice assistant
 - **Summary:**
 
-  > I built my own voice assistant that runs on a laptop at home. When I say "Hey Jarvis", it
+  > I built my own voice assistant that runs on a laptop at home. When I say "Hey Benji", it
   > records what I say, transcribes it on the laptop's GPU with Whisper, asks Claude what to do,
   > and answers out loud in a British voice, usually about three seconds after I stop talking.
   > It can check my calendar, assignments on OnQ, and my email, draft replies, add to my to-do
@@ -49,7 +49,7 @@ detail pages, so don't make one.
   > back up.
 
 - **Tags:** `Python · Claude API · Whisper · Piper TTS · Discord.py`
-- **Links:** `GitHub ↗` → https://github.com/nmann06/jarvis (the repo is public)
+- **Links:** `GitHub ↗` → https://github.com/nmann06/benji (the repo is public)
 
 Keep the summary as written unless it breaks the page layout. If it's too long for the card,
 cut the last sentence first.
@@ -58,12 +58,12 @@ cut the last sentence first.
 
 There are no screenshots yet. Don't make up screenshots or fake UI. In order of preference:
 
-1. Ask Nathaniel for a screenshot of the #jarvis Discord channel (a morning briefing or a
+1. Ask Nathaniel for a screenshot of the #benji Discord channel (a morning briefing or a
    reminder) and/or a photo of the laptop. Crop out email addresses, people's names and
    Discord IDs.
 2. If you need something before then, make a simple diagram of how it works, in the site's
    colours and fonts, as SVG:
-   `"Hey Jarvis" (openWakeWord) → speech-to-text (Whisper, on the GPU) → Claude + tools
+   `"Hey Benji" (openWakeWord) → speech-to-text (Whisper, on the GPU) → Claude + tools
    (calendar, email, OnQ, Trello, notes) → text-to-speech (Piper) → speaker`
    with Discord as a second way in alongside the microphone.
 
@@ -80,7 +80,7 @@ All of these come from the repo:
   - Voice: Piper (`en_GB-alan-medium`), about 0.13 s per sentence.
   - End of speech: detected with Silero VAD.
   - "Stop" while it's talking: heard by a small Vosk model, through echo cancellation.
-- **Brain:** Claude Haiku 5.5 through the Anthropic API. It streams the reply, so Jarvis starts
+- **Brain:** Claude Haiku 5.5 through the Anthropic API. It streams the reply, so Benji starts
   speaking after the first sentence. Typical time from the end of your speech to its voice is
   about 2.7 to 3.3 seconds.
 - **Tools:**

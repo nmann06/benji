@@ -1,4 +1,4 @@
-"""Local tasks (jarvis/local_task.py): the yes to "Local task, sir?", "local task: ..." heard
+"""Local tasks (benji/local_task.py): the yes to "Local task, sir?", "local task: ..." heard
 by voice, /local in Discord, the window it opens, and the log.
 
 Usage: python -m unittest tests.test_local_task (opens nothing: terminals and tmux are faked)
@@ -7,16 +7,17 @@ Usage: python -m unittest tests.test_local_task (opens nothing: terminals and tm
 import asyncio
 import json
 import shlex
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from jarvis import local_task, voice
-from jarvis.tools import asker, local_tasks
+from benji import local_task, voice
+from benji.tools import asker, local_tasks
 
-YES = ["Yes.", "Yeah", "Yep!", "Sure.", "Yes please.", "Hey Jarvis, yes.", "Do it.", "Go ahead.",
-       "Yeah, go for it.", "Okay.", "Yes, sir.", "Local task.", "Sounds good", "Yes, thanks Jarvis."]
+YES = ["Yes.", "Yeah", "Yep!", "Sure.", "Yes please.", "Hey Benji, yes.", "Do it.", "Go ahead.",
+       "Yeah, go for it.", "Okay.", "Yes, sir.", "Local task.", "Sounds good", "Yes, thanks Benji."]
 NOT_YES = ["No.", "Nope", "No thanks", "Not now.", "Yeah, no.", "Yes, but not now.", "Wait.",
            "What's the weather?", "Never mind", "Actually, what time is it?", ""]
 
@@ -42,9 +43,9 @@ class Answers(unittest.TestCase):
 class Direct(unittest.TestCase):
     def test_direct(self):
         for text, want in [("Local task: do my 353 prelab", "do my 353 prelab"),
-                           ("Hey Jarvis, local task, write up the lab 3 report.", "write up the lab 3 report."),
+                           ("Hey Benji, local task, write up the lab 3 report.", "write up the lab 3 report."),
                            ("Run a local task to clean up my resume", "clean up my resume"),
-                           ("Jarvis, start a local task for the 324 assignment", "the 324 assignment"),
+                           ("Benji, start a local task for the 324 assignment", "the 324 assignment"),
                            ("Do my 353 prelab as a local task.", "Do my 353 prelab")]:
             with self.subTest(text=text):
                 self.assertEqual(local_task.direct_request(text), want)
@@ -129,9 +130,9 @@ class Start(unittest.TestCase):
         opts = dict(a[2:].split("=", 1) if "=" in a else (a[2:], True) for a in argv[1:])
         self.assertEqual(argv[0], str(local_task.WINDOW))
         self.assertEqual(title, "Local task: 353 prelab")
-        self.assertIn("\nexport JARVIS_LOCAL_TASK='353 prelab'\n", Path(command[1]).read_text())
+        self.assertIn("\nexport BENJI_LOCAL_TASK='353 prelab'\n", Path(command[1]).read_text())
         self.assertEqual(env["DISPLAY"], ":0")
-        self.assertNotIn("JARVIS_PROJECT", env)
+        self.assertNotIn("BENJI_PROJECT", env)
         self.assertEqual(opts, {"prompt": "do my 353 prelab", "name": "Local task: 353 prelab",
                                 "session-id": started["session_id"], "mode": "auto", "unattended": True,
                                 "disallowed-tools": "AskUserQuestion",
@@ -174,12 +175,17 @@ class Start(unittest.TestCase):
 
     def test_the_window_reads_its_options(self):
         from importlib.util import module_from_spec, spec_from_file_location
-        main = local_task.WINDOW.parent / "jarvis_code" / "__main__.py"
+        main = local_task.WINDOW.parent / "benji_code" / "__main__.py"
         if not main.exists():
-            self.skipTest("no ~/jarvis-wrapper here")
-        spec = spec_from_file_location("jarvis_window_main", main)
+            self.skipTest("no ~/benji-wrapper here")
+        # As part of its package (it imports its siblings), under a name of its own.
+        package = spec_from_file_location("benji_window", main.parent / "__init__.py",
+                                          submodule_search_locations=[str(main.parent)])
+        spec = spec_from_file_location("benji_window.__main__", main)
         module = module_from_spec(spec)
-        spec.loader.exec_module(module)
+        with mock.patch.dict(sys.modules, {"benji_window": module_from_spec(package)}):
+            package.loader.exec_module(sys.modules["benji_window"])
+            spec.loader.exec_module(module)
         args = module.parse(local_task.window_command("-v: a request starting with a dash", "x", "id1")[1:])
         self.assertEqual((args.prompt, args.name, args.session_id, args.mode, args.unattended,
                           args.disallowed_tools, args.system_prompt),
@@ -187,7 +193,7 @@ class Start(unittest.TestCase):
                           "AskUserQuestion", local_task.instructions()))
 
     def test_terminal_commands(self):
-        argv = ["jarvis-code", "--prompt", "x"]
+        argv = ["benji-code", "--prompt", "x"]
         cmd = local_task.terminal_command("xfce4-terminal", "Local task: x", argv)
         self.assertEqual(cmd[:2], ["xfce4-terminal", "--disable-server"])
         self.assertEqual(cmd[-4:], ["-x", *argv])
@@ -268,7 +274,7 @@ class Voice(unittest.TestCase):
         voice.local_task.start.assert_not_called()
 
     def test_local_task_straight_away(self):
-        answered, turn = self.answer("Hey Jarvis, local task: do my 353 prelab")
+        answered, turn = self.answer("Hey Benji, local task: do my 353 prelab")
         voice.local_task.start.assert_called_once_with("do my 353 prelab", "", source="voice")
         self.assertEqual(turn.outcome, "local task")
 
@@ -281,7 +287,7 @@ class Voice(unittest.TestCase):
 
     def test_failure_is_said(self):
         voice.local_task.start.side_effect = RuntimeError("no terminal")
-        with self.assertLogs("jarvis.voice", "ERROR"):
+        with self.assertLogs("benji.voice", "ERROR"):
             answered, turn = self.answer("Local task: do my 353 prelab")
         self.assertEqual(turn.outcome, "local task failed")
         self.assertEqual(voice._speak.call_args.args[1], ["I couldn't start it, sir."])
@@ -291,10 +297,10 @@ class Discord(unittest.TestCase):
     """The bot's /local and yes, without Discord."""
 
     def setUp(self):
-        from jarvis import discord_bot
+        from benji import discord_bot
         self.bot = mock.Mock()
         self.bot.brain = mock.Mock()
-        self.local = lambda text: asyncio.run(discord_bot.JarvisBot.local_task(self.bot, self.message, text))
+        self.local = lambda text: asyncio.run(discord_bot.BenjiBot.local_task(self.bot, self.message, text))
         self.message = mock.Mock()
         self.message.channel.send = mock.AsyncMock()
         self.started = {"name": "353 prelab", "session_id": "s1", "where": "window"}
@@ -309,7 +315,7 @@ class Discord(unittest.TestCase):
     def test_slash_local(self):
         self.assertTrue(self.local("/local do my 353 prelab"))
         self.start.assert_called_once_with("do my 353 prelab", "", "discord")
-        self.assertIn("jarvis -r s1", self.sent())
+        self.assertIn("benji -r s1", self.sent())
         self.assertIn("> do my 353 prelab", self.sent())
 
     def test_slash_local_alone(self):

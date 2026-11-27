@@ -1,4 +1,4 @@
-/* Jarvis Panel. Dark only. Neutrals and series colours follow the dataviz reference palette (dark column). */
+/* Benji Panel. Dark only. Neutrals and series colours follow the dataviz reference palette (dark column). */
 :root {
   color-scheme: dark;
   --page: #0d0d0d;
@@ -167,6 +167,22 @@ input:focus-visible, select:focus-visible { outline-offset: 0; }
 .seg button { font: inherit; font-size: 0.9rem; color: var(--ink2); background: transparent; border: 0; padding: 0.35rem 0.8rem; cursor: pointer; min-height: 34px; }
 .seg button + button { border-left: 1px solid var(--line-strong); }
 .seg button.on { background: var(--ink); color: #111; font-weight: 600; }
+
+/* Wake word */
+.wake-counts .tile.on { border-color: var(--amber); }
+.wake-count-meter { height: 8px; margin: 0.5rem 0 0; }
+.wake-pick { margin-bottom: 0.6rem; }
+.wake-tips { margin: 0 0 0.9rem; padding-left: 1.2rem; color: var(--ink2); }
+.wake-rec-row { margin-bottom: 0.8rem; align-items: stretch; }
+.wake-rec { min-width: 16rem; min-height: 88px; }
+.wake-clip audio { width: 100%; max-width: 28rem; }
+.wake-clip .report-head .btn { margin-left: auto; }
+.wake-th input[type=range] { flex: 1 1 14rem; max-width: 24rem; }
+.wake-th label { font-size: 0.88rem; color: var(--ink2); }
+.wake-th-value { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3ch; }
+.wake-report dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0.4rem 0; }
+.wake-report dt { color: var(--ink2); }
+.wake-report dd { margin: 0; }
 
 /* Setup */
 .checks { list-style: none; margin: 0.6rem 0 0; padding: 0; display: grid; gap: 0.5rem; }

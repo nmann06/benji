@@ -1,4 +1,4 @@
-"""The panel server (jarvis.panel) against docs/panel-api.md, and settings.set_secret.
+"""The panel server (benji.panel) against docs/panel-api.md, and settings.set_secret.
 
 Usage: python -m unittest tests.test_panel (temp data and .env; systemctl, journalctl and git are
 faked, so it never touches the real service; audio is simulated)
@@ -22,8 +22,8 @@ from unittest import mock
 import numpy as np
 from aiohttp.test_utils import TestClient, TestServer
 
-from jarvis import events, settings
-from jarvis.panel import hooks, reports, server
+from benji import events, settings
+from benji.panel import hooks, reports, server
 
 TOKEN = "test-token-not-a-real-one"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -145,7 +145,7 @@ class Auth(Panel):
 
     async def test_failure_tells_nothing(self):
         with mock.patch.object(settings, "listing", side_effect=RuntimeError(FAKE_SECRET)), \
-                self.assertLogs("jarvis.panel", "ERROR"):
+                self.assertLogs("benji.panel", "ERROR"):
             error = await self.failed(await self.get("/api/settings"), 500)
         self.assertNotIn(FAKE_SECRET, error)
 
@@ -201,8 +201,8 @@ class Binding(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(server.port(), 8767)
 
     def test_does_not_need_config_or_the_audio_stack(self):
-        code = ("import sys; import jarvis.panel.server; "
-                "bad = {'jarvis.config', 'jarvis.voice', 'jarvis.audio', 'sounddevice'} & set(sys.modules); "
+        code = ("import sys; import benji.panel.server; "
+                "bad = {'benji.config', 'benji.voice', 'benji.audio', 'sounddevice'} & set(sys.modules); "
                 "sys.exit(repr(bad) if bad else 0)")
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               cwd=settings.ROOT, timeout=60)
@@ -299,7 +299,7 @@ class Events(Panel):
         await self.read_events(response, lambda m: m.get("state") == "thinking")
         events.mic_block(np.full(events.BLOCK, 3277, dtype=np.int16))
         level = (await self.read_events(response, lambda m: m["type"] == "level"))[-1]
-        self.assertEqual(set(level), {"type", "rms", "peak", "wake_score", "t"})
+        self.assertEqual(set(level), {"type", "rms", "peak", "wake_score", "wake_phrase", "t"})
         self.assertEqual(level["wake_score"], 0.2)
         response.close()
 
@@ -461,7 +461,7 @@ class SettingChecks(unittest.TestCase):
         with mock.patch.object(settings, "check_env", return_value=None), \
                 mock.patch.object(settings.subprocess, "run", return_value=done) as run:
             settings.restart()
-        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "restart", "jarvis"])
+        self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "restart", "benji"])
 
     def test_temp_file_is_private_from_the_start_and_unique(self):
         os.chmod(self.env, 0o640)
@@ -499,10 +499,10 @@ class Service(Panel):
         for action, word in (("start", "started"), ("stop", "stopped"), ("restart", "restarted")):
             body = await self.ok(await self.post("/api/service", {"action": action}))
             self.assertIn(word, body["message"])
-            self.assertEqual(self.commands[-1], ["systemctl", "--user", action, "jarvis"])
+            self.assertEqual(self.commands[-1], ["systemctl", "--user", action, "benji"])
 
     async def test_bad_env_stops_restart_and_start(self):
-        self.check_env.return_value = "Jarvis wouldn't start: WAKE_THRESHOLD isn't valid."
+        self.check_env.return_value = "Benji wouldn't start: WAKE_THRESHOLD isn't valid."
         for action in ("restart", "start"):
             error = await self.failed(await self.post("/api/service", {"action": action}), 400)
             self.assertIn("WAKE_THRESHOLD", error)
@@ -511,7 +511,7 @@ class Service(Panel):
     async def test_stop_needs_no_check(self):
         self.check_env.return_value = "bad"
         await self.ok(await self.post("/api/service", {"action": "stop"}))
-        self.assertEqual(self.commands[-1], ["systemctl", "--user", "stop", "jarvis"])
+        self.assertEqual(self.commands[-1], ["systemctl", "--user", "stop", "benji"])
 
     async def test_bad_action(self):
         await self.failed(await self.post("/api/service", {"action": "enable"}), 400)
@@ -546,7 +546,7 @@ class Service(Panel):
 
     async def test_log_stream_masked_and_killed(self):
         reader = asyncio.StreamReader()
-        reader.feed_data(f"Nov 01 jarvis: key {FAKE_SECRET}\n".encode())
+        reader.feed_data(f"Nov 01 benji: key {FAKE_SECRET}\n".encode())
         reader.feed_eof()
         process = mock.Mock(stdout=reader, returncode=None)
         process.wait = mock.AsyncMock(return_value=0)
@@ -567,7 +567,7 @@ class Integrations(Panel):
             checks=lambda: [{"id": "gpu", "name": "GPU", "ok": True, "detail": "", "fix": ""}])
         for name, value in overrides.items():
             setattr(module, name, value)
-        patcher = mock.patch.dict(sys.modules, {"jarvis.integrations": module})
+        patcher = mock.patch.dict(sys.modules, {"benji.integrations": module})
         patcher.start()
         self.addCleanup(patcher.stop)
 

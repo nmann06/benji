@@ -1,4 +1,4 @@
-"""Syllabus scans at the start of a semester (jarvis.syllabus_scan.check): which courses get
+"""Syllabus scans at the start of a semester (benji.syllabus_scan.check): which courses get
 scanned, and when. Nothing reaches OnQ, Claude, Trello or Discord.
 
     .venv/bin/python -m unittest tests.test_syllabus_scan
@@ -8,9 +8,9 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
-from jarvis import intake, syllabus_scan
-from jarvis.tools import onq
-from jarvis.tools.clock import TZ
+from benji import intake, syllabus_scan
+from benji.tools import onq
+from benji.tools.clock import TZ
 
 NOW = datetime(2027, 1, 6, 9, 0, tzinfo=TZ)
 ELEC = {"site": onq.ONQ, "id": 1, "code": "ELEC 374 W27", "name": "ELEC 374 Digital Systems"}

@@ -1,5 +1,5 @@
 """Screenshot every page of the web UI against the mock server, and fail on console errors, CSP
-violations or injected script. Run with /home/nate/jarvis/.venv/bin/python (it has playwright).
+violations or injected script. Run with /home/nate/benji/.venv/bin/python (it has playwright).
 
     python app/tests/shots.py [outdir]
 

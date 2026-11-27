@@ -1,18 +1,18 @@
-# Jarvis and the Windows laptop: seeing it, editing on it, running work there
+# Benji and the Windows laptop: seeing it, editing on it, running work there
 
-Research notes, 2026-10-21. Jarvis runs on **hyde** (this Linux laptop); the other laptop is
+Research notes, 2026-10-21. Benji runs on **hyde** (this Linux laptop); the other laptop is
 **nates-laptop**, Windows, on the same Tailscale network (100.122.158.102).
 
 ## What already works (built tonight)
 
-- **Project mode on the Pro plan.** "Jarvis, new project" hands longer work to Claude Code
+- **Project mode on the Pro plan.** "Benji, new project" hands longer work to Claude Code
   (`claude -p`, logged in with Pro on hyde, never the API key). It can read OnQ, the calendar
-  and notes, and read/make folders/save new files in OneDrive through Jarvis's MCP server.
-  While a project is open, questions about the work go to it and anything else Jarvis answers.
+  and notes, and read/make folders/save new files in OneDrive through Benji's MCP server.
+  While a project is open, questions about the work go to it and anything else Benji answers.
 - **OneDrive as the shared workspace** (after the one-time OneDrive login in the README).
   Windows syncs OneDrive, and Windows 11 backs up Desktop and Documents to it by default, so
-  homework, lab files and code saved there are readable by Jarvis and by projects (Word, PDF,
-  any text/code file, notebooks). Jarvis saves new files there; the laptop gets them within a
+  homework, lab files and code saved there are readable by Benji and by projects (Word, PDF,
+  any text/code file, notebooks). Benji saves new files there; the laptop gets them within a
   minute. It never overwrites or deletes.
 
 This covers "read what I'm working on and answer" for anything in OneDrive. What it can't do:
@@ -23,7 +23,7 @@ see the screen, touch files outside OneDrive, or run programs on the Windows lap
 | Option | Sees the screen | Edits files | Runs things there | Install on Windows | Risk |
 |---|---|---|---|---|---|
 | A. OneDrive only (done) | no | OneDrive, new files only | no | nothing | low |
-| B. Jarvis agent on Windows (recommended next) | yes (screenshots on request) | allowed folders | Claude Code on that laptop | Python + one script, starts at login | low-medium (token, Tailscale only, allow-listed folders) |
+| B. Benji agent on Windows (recommended next) | yes (screenshots on request) | allowed folders | Claude Code on that laptop | Python + one script, starts at login | low-medium (token, Tailscale only, allow-listed folders) |
 | C. OpenSSH server + Claude Code on Windows | **no** (see below) | yes | yes (`ssh nates-laptop claude -p ...`) | enable OpenSSH, add hyde's key | medium (a shell) |
 | D. VNC / remote desktop | yes, and control | through the GUI | through the GUI | a VNC server | high (full control) |
 
@@ -35,34 +35,34 @@ anything that looks at the screen has to be a program running inside your logged
 **RDP** isn't an option on Windows Home (only Pro can host it), and Chrome Remote Desktop has no
 API.
 
-## Recommended: B, a small Jarvis agent on the Windows laptop
+## Recommended: B, a small Benji agent on the Windows laptop
 
 A Python script that starts when you log in (Task Scheduler, "At log on", hidden) and is an MCP
-server like Jarvis's own, listening only on the laptop's Tailscale address with a long secret.
+server like Benji's own, listening only on the laptop's Tailscale address with a long secret.
 Tools it would offer:
 
 - `screenshot` (whole screen or the active window), returned as an image so Claude can read it:
-  "Jarvis, what's this error?", "what does this code on my screen do?", "is my circuit right?"
+  "Benji, what's this error?", "what does this code on my screen do?", "is my circuit right?"
 - `active_window`: the app and title (e.g. `Lab4.m - MATLAB`, `prelab.docx - Word`).
 - `list_folder`, `read_file` (Word, PDF, code, notebooks), limited to folders you allow
   (OneDrive, Documents, a code folder).
 - `save_file`: new files, or a new version next to the old one (`main_v2.py`); never overwrite.
-- `open` a file or link on the laptop, so Jarvis can put something in front of you.
+- `open` a file or link on the laptop, so Benji can put something in front of you.
 - Optional `run_claude`: runs Claude Code *on the Windows laptop* (Pro login there) in a project
   folder, for work that needs local apps or many files (MATLAB, LTspice, a compiler).
 
-How Jarvis uses it:
-- **Voice/Discord:** new Jarvis tools that call the agent (`laptop_screen`, `laptop_window`,
+How Benji uses it:
+- **Voice/Discord:** new Benji tools that call the agent (`laptop_screen`, `laptop_window`,
   `laptop_read`), so "what's on my screen?" works by voice.
 - **Project mode:** the agent becomes a second MCP server for project runs, so a project can
   read and save code where you're working, or run there.
 
-Safety: Tailscale-only, token in the URL (like Jarvis's MCP), folder allow-list, no general
+Safety: Tailscale-only, token in the URL (like Benji's MCP), folder allow-list, no general
 shell, screenshots only when asked, a Windows notification each time one is taken, and a log.
 Prompt injection (text on a web page or in a document telling Claude to do something) stays
 limited to what those tools allow.
 
-Effort: the agent is about 200 lines of Python plus a setup script; the Jarvis side is a few
+Effort: the agent is about 200 lines of Python plus a setup script; the Benji side is a few
 tools and an image-capable tool result. I can build and test the server part on Linux; the
 Windows-specific parts (window title, startup task, firewall rule) need one session at that
 laptop.

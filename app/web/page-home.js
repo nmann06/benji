@@ -20,7 +20,7 @@ export function mount(root, { store }) {
   const bStart = h("button", { type: "button", class: "btn", text: "Start", onclick: () => serviceAction("start") });
   const bStop = h("button", { type: "button", class: "btn", text: "Stop…", onclick: () => serviceAction("stop") });
   const bRestart = h("button", { type: "button", class: "btn", text: "Restart…", onclick: () => serviceAction("restart") });
-  const svc = h("section", { class: "card" }, h("h2", { text: "Jarvis service" }),
+  const svc = h("section", { class: "card" }, h("h2", { text: "Benji service" }),
     h("div", { class: "row" }, svcChip, svcMeta), h("div", { class: "btn-row" }, bStart, bStop, bRestart));
 
   const bar = h("div", { class: "meter-fill" });
@@ -48,19 +48,19 @@ export function mount(root, { store }) {
     let title, text, action;
     if (reason === "voice_off") {
       title = "Voice is turned off. ";
-      text = "VOICE_ENABLED is off in Settings, so Jarvis isn't listening and there's no light or microphone meter. A restart alone won't change that: turn Voice on in Settings, then restart.";
+      text = "VOICE_ENABLED is off in Settings, so Benji isn't listening and there's no light or microphone meter. A restart alone won't change that: turn Voice on in Settings, then restart.";
       action = h("a", { class: "btn", href: "#settings", text: "Open Settings" });
     } else if (reason === "starting") {
-      title = "Jarvis is starting up. ";
+      title = "Benji is starting up. ";
       text = "It's still loading its models. The light and the microphone meter come on by themselves in a minute or two; there's nothing to do.";
     } else if (reason === "down") {
-      title = "Jarvis isn't running. ";
+      title = "Benji isn't running. ";
       text = "Start it to get the light, the microphone meter and audio capture for reports.";
-      action = h("button", { type: "button", class: "btn primary", text: "Start Jarvis", onclick: () => serviceAction("start") });
+      action = h("button", { type: "button", class: "btn primary", text: "Start Benji", onclick: () => serviceAction("start") });
     } else {
-      title = "Jarvis needs a restart for the light and audio capture. ";
-      text = "The running copy started before the voice hooks existed, so the light can't show what it's doing and the Improve reports can't save audio. Restarting takes a few seconds and interrupts anything Jarvis is doing.";
-      action = h("button", { type: "button", class: "btn primary", text: "Restart Jarvis", onclick: () => serviceAction("restart") });
+      title = "Benji needs a restart for the light and audio capture. ";
+      text = "The running copy started before the voice hooks existed, so the light can't show what it's doing and the Improve reports can't save audio. Restarting takes a few seconds and interrupts anything Benji is doing.";
+      action = h("button", { type: "button", class: "btn primary", text: "Restart Benji", onclick: () => serviceAction("restart") });
     }
     hooksNote.append(h("div", { class: `banner ${reason === "needs_restart" || !reason ? "warn" : "info"}`, role: "status" }, icon(reason === "starting" ? "help" : "warn"),
       h("div", {}, h("strong", { text: title }), text), action));
@@ -82,8 +82,8 @@ export function mount(root, { store }) {
     mute.setAttribute("aria-checked", String(muted));
     mute.textContent = muted ? "Unmute microphone" : "Mute microphone";
     mute.classList.toggle("on", muted);
-    micNote.textContent = !live ? "The meter and mute work once Jarvis's voice hooks are live. See the note beside the light."
-      : muted ? "Muted: Jarvis can't hear you. Alarms still ring." : "";
+    micNote.textContent = !live ? "The meter and mute work once Benji's voice hooks are live. See the note beside the light."
+      : muted ? "Muted: Benji can't hear you. Alarms still ring." : "";
     if (!live) drawLevel();
     drawHooks();
   }

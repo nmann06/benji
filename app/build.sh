@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Linux app: creates app/.venv if needed, then runs PyInstaller. Output: app/dist/jarvis-panel/
+# Build the Linux app: creates app/.venv if needed, then runs PyInstaller. Output: app/dist/benji-panel/
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ ! -x .venv/bin/python ]; then
@@ -7,6 +7,6 @@ if [ ! -x .venv/bin/python ]; then
 fi
 .venv/bin/python -m pip install --quiet --upgrade pip
 .venv/bin/python -m pip install --quiet -r requirements.txt -r requirements-build.txt
-.venv/bin/python -m PyInstaller --noconfirm --clean jarvis-panel.spec
+.venv/bin/python -m PyInstaller --noconfirm --clean benji-panel.spec
 echo
-echo "Built: $(pwd)/dist/jarvis-panel/jarvis-panel"
+echo "Built: $(pwd)/dist/benji-panel/benji-panel"

@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from jarvis import config, mandarin, tts
+from benji import config, mandarin, tts
 
 HAVE_ZH = (config.PIPER_VOICE_ZH.exists() and (config.G2PW_DIR / "g2pw.onnx").exists()
            and (config.G2PW_DIR / "char_bopomofo_dict.json").exists())
@@ -49,7 +49,7 @@ class Runs(unittest.TestCase):
         self.assertIn("means thanks", mandarin.clean("谢谢 means thanks."))
 
     def test_sentence_splitting_handles_full_stops(self):
-        from jarvis import voice
+        from benji import voice
         s = voice._Sentences()
         s.add("你好。再见！Bye")
         s.close()
@@ -167,14 +167,14 @@ class Speech(unittest.TestCase):
             self.assertEqual(not np.any(end), quiet, text)
 
     def test_english_echo_check_cannot_take_mandarin_for_the_owner(self):
-        from jarvis import voice
-        # What English Whisper made of Jarvis's own Mandarin in recordings from 2026-11-22
-        for heard in ("Jarvis", "I'm going to see you next time.", "Jumbo"):
+        from benji import voice
+        # What English Whisper made of Benji's own Mandarin in recordings from 2026-11-22
+        for heard in ("Benji", "I'm going to see you next time.", "Jumbo"):
             with mock.patch.object(voice.stt, "transcribe", return_value=heard), \
                     mock.patch.object(voice.events, "whisper_heard"):
                 clip = np.zeros(1600, dtype=np.int16)
                 self.assertTrue(voice._is_echo(clip, "胸部.", "stop", 99999, mandarin_playing=True), heard)
-        for heard, phrase in (("Stop.", "stop"), ("Jarvis.", "jarvis stop")):
+        for heard, phrase in (("Stop.", "stop"), ("Benji.", "benji stop")):
             with mock.patch.object(voice.stt, "transcribe", return_value=heard), \
                     mock.patch.object(voice.events, "whisper_heard"):
                 self.assertFalse(voice._is_echo(clip, "邻居.", phrase, 99999, mandarin_playing=True), heard)

@@ -1,4 +1,4 @@
-"""Job email drafts (jarvis.job_drafts): which emails get a reply, where it goes, no repeats;
+"""Job email drafts (benji.job_drafts): which emails get a reply, where it goes, no repeats;
 and draft_email's replies.
 
 Usage: python -m unittest tests.test_job_drafts (Gmail, Zoho, the calendar and Claude are faked)
@@ -11,9 +11,9 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest import mock
 
-from jarvis import job_drafts
-from jarvis.tools import gmail, zoho
-from jarvis.tools.clock import TZ
+from benji import job_drafts
+from benji.tools import gmail, zoho
+from benji.tools.clock import TZ
 
 NOW = datetime(2026, 11, 4, 12, 0, tzinfo=TZ)
 
@@ -122,7 +122,7 @@ class JobDrafts(unittest.TestCase):
 
 
 class DraftEmail(unittest.TestCase):
-    """draft_email (jarvis/tools/gmail.py): replies are threaded, quoted and addressed."""
+    """draft_email (benji/tools/gmail.py): replies are threaded, quoted and addressed."""
 
     def setUp(self):
         for p in [mock.patch.object(job_drafts.config, "ZOHO_USER", "me@example.ca"),

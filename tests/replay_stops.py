@@ -3,7 +3,7 @@
 Usage: python -m tests.replay_stops [--old] [-v] [clip ...]
 
 Each clip in tests/stop_clips.json (audio in data/stop-clips/, copied there from
-data/stop-listen-*.wav, which are overwritten daily) was heard while Jarvis talked. expect is
+data/stop-listen-*.wav, which are overwritten daily) was heard while Benji talked. expect is
 "stop" (the owner said stop, after "after" seconds if given), "ignore" (echo, the room) or
 "either". sentences are when each sentence of the reply started playing in the clip, so
 saying() is what was playing at the time. The real Vosk and Whisper models are used, so run
@@ -25,19 +25,19 @@ from unittest import mock
 
 import numpy as np
 
-from jarvis import audio, config
+from benji import audio, config
 
 CLIPS = Path(__file__).with_name("stop_clips.json")
 AUDIO = config.ROOT / "data" / "stop-clips"
 
 
 def _head_voice():
-    """jarvis/voice.py as it is in git HEAD, as a module."""
-    source = subprocess.run(["git", "show", "HEAD:jarvis/voice.py"], cwd=config.ROOT,
+    """benji/voice.py as it is in git HEAD, as a module."""
+    source = subprocess.run(["git", "show", "HEAD:benji/voice.py"], cwd=config.ROOT,
                             capture_output=True, text=True, check=True).stdout
-    spec = importlib.util.spec_from_loader("jarvis._voice_head", loader=None)
+    spec = importlib.util.spec_from_loader("benji._voice_head", loader=None)
     module = importlib.util.module_from_spec(spec)
-    exec(compile(source, "HEAD:jarvis/voice.py", "exec"), module.__dict__)
+    exec(compile(source, "HEAD:benji/voice.py", "exec"), module.__dict__)
     return module
 
 
@@ -91,7 +91,7 @@ def main(argv):
     if old:
         voice = _head_voice()
     else:
-        from jarvis import voice
+        from benji import voice
     entries = [e for e in json.loads(CLIPS.read_text()) if not wanted or e["clip"] in wanted]
     results = {}
     for entry in entries:

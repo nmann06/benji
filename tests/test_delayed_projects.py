@@ -14,9 +14,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from jarvis import mcp_server, notify, project, tools
-from jarvis.tools import projects as project_tools
-from jarvis.tools.clock import TZ
+from benji import mcp_server, notify, project, tools
+from benji.tools import projects as project_tools
+from benji.tools.clock import TZ
 
 NOW = datetime(2026, 10, 28, 22, 30, tzinfo=TZ)  # Wednesday evening
 
@@ -95,7 +95,7 @@ class Scheduling(Store):
         self.assertEqual(len(saved), 1)
         self.assertEqual(saved[0]["at"], "2026-10-29T03:00:00-04:00")
         self.assertEqual(saved[0]["folder"], "School/ELEC 353/Lab 4")
-        # What a restarted Jarvis reads back
+        # What a restarted Benji reads back
         waiting = project.scheduled()
         self.assertEqual(waiting[0]["at"], at(29, 3))
         self.assertEqual(waiting[0]["task"], "Do the prelab for lab 4")
@@ -144,7 +144,7 @@ class Firing(Store):
         self.assertEqual(data["news"][0]["state"], "running")
 
     def test_catch_up_after_being_off(self):
-        # Set before a restart; Jarvis comes back at 7:20, long after both times.
+        # Set before a restart; Benji comes back at 7:20, long after both times.
         project.schedule("prelab", "Do the prelab", "", at(29, 3))
         project.schedule("essay", "Outline the essay", "", at(29, 5))
         with mock.patch.object(project, "start", self.fake_start):
@@ -179,7 +179,7 @@ class Unattended(Store):
         p, sent, posts, voice = self.start(at(29, 3, 1))
         self.assertTrue(p.unattended)
         self.assertIsNone(voice)  # never spoken
-        self.assertTrue(sent[0].startswith("(Jarvis: this project was set to start at 3:00 AM"))
+        self.assertTrue(sent[0].startswith("(Benji: this project was set to start at 3:00 AM"))
         self.assertTrue(sent[0].endswith("Do the prelab"))
         self.assertEqual(posts, ["⏰ Starting as scheduled. Working in Discord only: nothing is "
                                  "said aloud."])

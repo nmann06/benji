@@ -1,18 +1,18 @@
-# Jarvis Panel: architecture and API
+# Benji Panel: architecture and API
 
-The Jarvis Panel is the desktop app for setting up, configuring and improving Jarvis.
+The Benji Panel is the desktop app for setting up, configuring and improving Benji.
 
 ## Parts
 
 | Part | Where | What it does |
 |---|---|---|
-| Voice hooks | `jarvis/events.py`, small calls in `jarvis/voice.py` and `jarvis/wakeword.py` | Publish voice state and keep the last 30 s of mic audio in memory, inside the Jarvis process |
-| Panel server | `jarvis/panel/` (aiohttp), run with `python -m jarvis.panel`, unit `deploy/jarvis-panel.service` | HTTP API and web UI. A separate process from Jarvis, so it works while Jarvis is down or unconfigured |
-| Integrations | `jarvis/integrations.py` | Each API's setup instructions, keys and read-only connection test |
+| Voice hooks | `benji/events.py`, small calls in `benji/voice.py` and `benji/wakeword.py` | Publish voice state and keep the last 30 s of mic audio in memory, inside the Benji process |
+| Panel server | `benji/panel/` (aiohttp), run with `python -m benji.panel`, unit `deploy/benji-panel.service` | HTTP API and web UI. A separate process from Benji, so it works while Benji is down or unconfigured |
+| Integrations | `benji/integrations.py` | Each API's setup instructions, keys and read-only connection test |
 | Web UI | `app/web/` (plain HTML, CSS and JS, no build step), served by the panel server at `/` | Every page |
-| Desktop app | `app/jarvis_panel/` (PySide6) | Linux and Windows window showing the web UI, tray icon, floating light, connection dialog |
+| Desktop app | `app/benji_panel/` (PySide6) | Linux and Windows window showing the web UI, tray icon, floating light, connection dialog |
 
-Jarvis needs Linux and an NVIDIA GPU, so the panel server only runs on the Jarvis machine. The
+Benji needs Linux and an NVIDIA GPU, so the panel server only runs on the Benji machine. The
 Windows app is the same desktop app connecting to that machine over Tailscale.
 
 ## Network and auth
@@ -24,7 +24,7 @@ Windows app is the same desktop app connecting to that machine over Tailscale.
   `panel` cookie (HttpOnly, SameSite=Strict). Otherwise 401. Compare with `hmac.compare_digest`.
 - `GET /login?token=...` sets the cookie and redirects to `/`.
 - State-changing requests must be POST with `Content-Type: application/json`.
-- The desktop app on the Jarvis machine reads the token file. Elsewhere the owner pastes it once
+- The desktop app on the Benji machine reads the token file. Elsewhere the owner pastes it once
   and it's stored in the OS user's config directory with user-only permissions.
 
 ## Errors
@@ -49,45 +49,45 @@ a filter that masks the current values of all secret settings).
 ```
 
 `hooks_reason` says why the hooks aren't live, and only a `needs_restart` wants a restart: `null`
-(they are), `needs_restart` (the running Jarvis predates them), `voice_off` (`VOICE_ENABLED=off`:
+(they are), `needs_restart` (the running Benji predates them), `voice_off` (`VOICE_ENABLED=off`:
 a restart won't help), `starting` (started under 2 minutes ago, still loading) or `down` (the
 service isn't active).
 
-`hooks_live` is false when the running Jarvis has no voice hooks yet (it predates them, or it's
-down). `state` is then `"unknown"`, and the UI must say that Jarvis needs a restart for the light
+`hooks_live` is false when the running Benji has no voice hooks yet (it predates them, or it's
+down). `state` is then `"unknown"`, and the UI must say that Benji needs a restart for the light
 and audio capture to work, rather than showing a plain idle light.
 
 `GET /api/events`: server-sent events, one JSON object per `data:` line:
 
 ```json
 {"type": "state", "state": "idle|listening|thinking|speaking|unknown", "t": 1793500000.0}
-{"type": "level", "rms": 0.03, "peak": 0.2, "wake_score": 0.01, "t": 1793500000.0}
+{"type": "level", "rms": 0.03, "peak": 0.2, "wake_score": 0.01, "wake_phrase": "hey_benji", "t": 1793500000.0}
 {"type": "hooks", "live": true, "t": 1793500000.0}
 ```
 
 `level` arrives about 10 times a second while the hooks are live. A comment line every 15 s keeps
 the connection alive.
 
-Light meanings: `listening` is the owner talking to Jarvis (the light is on, amber). `speaking` is
+Light meanings: `listening` is the owner talking to Benji (the light is on, amber). `speaking` is
 blue, `thinking` is a slow amber pulse, `idle` is off, `unknown` is grey with a hollow centre.
 
 ### Settings
 
-- `GET /api/settings`: `jarvis.settings.listing()` as is.
-- `POST /api/settings` `{"key": "...", "value": "..."}`: `jarvis.settings.set_setting`, returns
+- `GET /api/settings`: `benji.settings.listing()` as is.
+- `POST /api/settings` `{"key": "...", "value": "..."}`: `benji.settings.set_setting`, returns
   `{"message": "...", "restart": true}`. A ValueError is a 400.
 - `POST /api/secrets` `{"key": "...", "value": "..."}`: writes one secret to `.env`, returns
-  `{"message": "...", "restart": true}`. Only keys listed as secrets in `jarvis.settings`.
+  `{"message": "...", "restart": true}`. Only keys listed as secrets in `benji.settings`.
 
 ### Service
 
-- `POST /api/service` `{"action": "start|stop|restart"}`: `systemctl --user <action> jarvis`.
+- `POST /api/service` `{"action": "start|stop|restart"}`: `systemctl --user <action> benji`.
   Returns `{"message": "..."}`. The UI confirms stop and restart first. Start and restart first
-  check that Jarvis can load `.env`; if not, a 400 names the setting (never its value) and Jarvis
+  check that Benji can load `.env`; if not, a 400 names the setting (never its value) and Benji
   is left as it is.
 - `POST /api/mute` `{"muted": true}`: mic mute. Returns `{"muted": true}`, or 409 when hooks aren't
   live. Alarms still ring while muted.
-- `GET /api/logs?lines=200`: `{"lines": ["..."]}` from `journalctl --user -u jarvis`, secrets masked.
+- `GET /api/logs?lines=200`: `{"lines": ["..."]}` from `journalctl --user -u benji`, secrets masked.
 - `GET /api/logs/stream`: server-sent events, `{"line": "..."}`.
 
 ### Setup
@@ -119,8 +119,8 @@ blue, `thinking` is a slow amber pulse, `idle` is off, `unknown` is grey with a 
 
 | kind | Button |
 |---|---|
-| `stopped_unprompted` | Jarvis stopped without me saying stop |
-| `missed_wake` | I said Hey Jarvis and it didn't wake |
+| `stopped_unprompted` | Benji stopped without me saying stop |
+| `missed_wake` | I said Hey Benji and it didn't wake |
 | `false_wake` | It woke by itself |
 | `misheard` | It misheard me |
 | `missed_stop` | It didn't stop when I said stop |
@@ -130,7 +130,7 @@ Takes effect the moment the button is pressed. Saves `data/reports/<id>/meta.jso
 `audio.wav` when the hooks are live. Returns the report. Recent context comes from the voice hooks
 (last wake scores, stop-detection results, state changes), `data/exchanges.jsonl` and
 `data/latency.jsonl`. `turns` holds up to the last 5 voice turns from the 15 minutes before the
-report, oldest first (what was heard, Jarvis's reply, the outcome). `prompt` is what the owner said
+report, oldest first (what was heard, Benji's reply, the outcome). `prompt` is what the owner said
 for a spoken report, and null for a button press.
 
 ```json
@@ -148,9 +148,9 @@ for a spoken report, and null for a button press.
 nothing to apply. A suggestion only ever changes a setting when the owner presses Apply; nothing
 changes by itself.
 
-The same reports can be made by voice (`jarvis.voice.report_request`): "Hey Jarvis, false wake",
+The same reports can be made by voice (`benji.voice.report_request`): "Hey Benji, false wake",
 "missed wake", "you misheard me", "you didn't stop", "I didn't say stop", "wrong answer" and
-similar. Jarvis saves the report inside its own process, with what it heard as the note, says
+similar. Benji saves the report inside its own process, with what it heard as the note, says
 "Noted." and ends the conversation. A spoken `missed_wake` leaves out the wake that finally worked.
 
 - `GET /api/reports`: `{"reports": [...]}`, newest first.
@@ -159,6 +159,63 @@ similar. Jarvis saves the report inside its own process, with what it heard as t
   `{"message": "...", "restart": true}`.
 - `POST /api/reports/<id>/status` `{"status": "open|fixed|dismissed"}`.
 - `DELETE /api/reports/<id>`: deletes the report and its audio.
+
+### Wake word
+
+The Wake word page: the owner's own clips of the wake words, recorded from the Benji machine's
+mic through the voice hooks (so it works from a browser anywhere, with no browser mic access),
+the Benji phrases' thresholds, and retraining. Phrases: `hey_benji`, `benji`, and `not_wake`
+(near-misses and normal talk).
+
+- `GET /api/wake`:
+
+```json
+{"phrases": [{"id": "hey_benji", "label": "Hey Benji", "target": 50, "wake": true, "count": 12,
+              "threshold": {"value": 0.5, "effective": 0.5, "pinned": false, "default": 0.5},
+              "model": {"installed": true, "t": 1793500000.0, "previous": true}},
+             {"id": "not_wake", "label": "Not the wake word", "target": 30, "wake": false,
+              "count": 3}],
+ "clips": [{"phrase": "hey_benji", "id": "20261127-091502", "t": 1793500000.0, "seconds": 1.4,
+            "scores": {"hey_benji": 0.91, "benji": 0.42, "hey_jarvis": 0.01}}],
+ "hey_jarvis_threshold": 0.5, "live": true, "muted": false, "recording": null,
+ "retrain": {"available": true, "command": "/home/.../benji-wakeword/retrain", "running": false,
+             "phrases": [], "current": null, "started": null, "ended": null,
+             "results": [{"phrase": "benji", "exit": 0, "summary": {}}],
+             "lines": ["last 200 output lines"], "report": {}}}
+```
+
+  `threshold` and `model` are only on `hey_benji` and `benji`. `pinned`: a
+  `WAKE_THRESHOLD_<PHRASE>` setting in `.env` overrides the file. `effective` is what Benji uses
+  (bare Benji never below Hey Benji). `scores` are the models' highest scores while the clip was
+  recorded. `report` is `~/benji-wakeword/reports/latest.json` (null if none); `summary` is the
+  JSON last line the trainer printed.
+- `POST /api/wake/record` `{"phrase": "hey_benji"}`: records one clip and answers when it's saved
+  (`{"clip": {...}}`, as in `clips`). The voice process keeps the mic blocks from the start
+  (benji.events `record` command, which also holds off every wake and silent listener until a
+  second after it ends). It ends after 0.8 s of quiet once speech has started, at 8 s, or on
+  `/api/wake/record/stop`; the clip is trimmed to the speech plus 0.3 s before and 0.4 s after
+  and saved as 16 kHz mono int16 `data/wake-clips/<phrase>/<id>.wav` (with `<id>.json`: when,
+  scores). 409 if the hooks aren't live, the mic is muted, or a recording is under way; 422 if
+  no speech was heard (nothing saved).
+- `POST /api/wake/record/stop`: ends the recording now (409 if none).
+- `GET /api/wake/clips/<phrase>/<id>/audio`: the WAV. `DELETE /api/wake/clips/<phrase>/<id>`.
+- `POST /api/wake/threshold` `{"phrase": "benji", "value": 0.85}`: writes
+  `models/wakeword/thresholds.json` (0.05 to 0.99; `hey_benji` or `benji` only). Benji picks it
+  up within a few seconds, no restart. Returns `{"thresholds": {...}}` as in `threshold`.
+- `POST /api/wake/retrain` `{"phrase": "hey_benji|benji|all"}`: runs
+  `~/benji-wakeword/retrain --phrase <phrase>` in the background (`all`: one after the other) and
+  returns `{"phrases": [...]}`. One at a time: 409 while one runs; 503 if the trainer isn't
+  installed. The trainer installs a model only if it isn't worse, and Benji loads it by itself.
+  A retrain belongs to the panel process: restarting the panel stops it.
+- `GET /api/wake/retrain/stream`: server-sent events: `{"type": "state", ...}` (the `retrain`
+  object with all output so far), then `{"type": "line", "line": "..."}` per output line, then
+  `{"type": "done", ...}` (the `retrain` object, without lines). Ends at once if none is running.
+
+The voice hooks' wake fields name the phrase: `level` messages carry `wake_phrase` (the phrase
+nearest firing), a report's context has `peak_wake_phrase` and `thresholds`, and each of its
+`wakes` has `phrase`, `threshold` and `source` (`model`, or `vosk` for the stand-in used while a
+Benji model is missing). Suggestions for the Benji phrases point at this page's sliders rather
+than a setting.
 
 ### Stats
 
@@ -179,11 +236,15 @@ Built from `data/latency.jsonl` and `data/reports/`.
 3. **Settings**: every setting from `/api/settings` by category, with Restart when needed.
 4. **Improve**: the six report buttons, large and pressable mid-conversation; reports listed below
    with audio player, context, suggestion and Apply.
-5. **Stats**: charts from `/api/stats`.
-6. **Logs**: live log viewer.
+5. **Wake word**: clip counts per phrase against a target, Record (with tips), the clips with
+   playback and delete, each model's state and threshold slider, Retrain with live output and
+   the latest report.
+6. **Stats**: charts from `/api/stats`.
+7. **Logs**: live log viewer.
 
 ## Audio privacy
 
-The 30 s mic buffer lives in the Jarvis process's memory and is overwritten continuously. Audio
-reaches disk only when a report button is pressed. Reports stay in `data/` (gitignored) and can be
-deleted from the Improve page.
+The 30 s mic buffer lives in the Benji process's memory and is overwritten continuously. Audio
+reaches disk only when a report button is pressed or a clip is recorded on the Wake word page.
+Reports and clips stay in `data/` (gitignored) and can be deleted from the Improve and Wake word
+pages.

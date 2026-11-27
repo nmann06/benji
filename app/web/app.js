@@ -9,6 +9,7 @@ const PAGES = [
   ["setup", "Setup", () => import("./page-setup.js")],
   ["settings", "Settings", () => import("./page-settings.js")],
   ["improve", "Improve", () => import("./page-improve.js")],
+  ["wake", "Wake word", () => import("./page-wake.js")],
   ["stats", "Stats", () => import("./page-stats.js")],
   ["logs", "Logs", () => import("./page-logs.js")],
 ];
@@ -36,7 +37,7 @@ async function route() {
   }
   const root = clear(el$("page"));
   root.className = `page page-${entry[0]}`;
-  document.title = `${entry[1]} · Jarvis Panel`;
+  document.title = `${entry[1]} · Benji Panel`;
   try {
     const mod = await entry[2]();
     if (token !== navToken) return;
@@ -54,7 +55,7 @@ function renderRestartBar() {
   if (bar.hidden) return;
   const btn = h("button", { type: "button", class: "btn primary", text: "Restart to apply" });
   btn.addEventListener("click", async () => { btn.disabled = true; await serviceAction("restart"); btn.disabled = false; });
-  bar.append(h("span", { class: "restart-text", text: "Changes are saved but not live yet. Jarvis picks them up when it restarts (a few seconds)." }), btn);
+  bar.append(h("span", { class: "restart-text", text: "Changes are saved but not live yet. Benji picks them up when it restarts (a few seconds)." }), btn);
 }
 
 function renderConn() {
@@ -66,12 +67,12 @@ function renderConn() {
   c.append(h("span", { class: "dot" }), h("span", { text: map[store.conn] }));
   if (store.conn === "lost") {
     b.append(h("div", { class: "banner bad", role: "alert" },
-      h("strong", { text: "Lost the connection to Jarvis Panel. " }),
-      "Nothing you see below is live. The panel is trying again every few seconds; check that the Jarvis machine is on and Tailscale is connected."));
+      h("strong", { text: "Lost the connection to Benji Panel. " }),
+      "Nothing you see below is live. The panel is trying again every few seconds; check that the Benji machine is on and Tailscale is connected."));
   } else if (store.conn === "unauth") {
     b.append(h("div", { class: "banner bad", role: "alert" },
       h("strong", { text: "This browser isn't signed in. " }),
-      "Open the panel from the Jarvis Panel app, or visit /login?token=… once with the token from data/panel-token."));
+      "Open the panel from the Benji Panel app, or visit /login?token=… once with the token from data/panel-token."));
   }
 }
 

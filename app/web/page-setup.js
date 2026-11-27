@@ -8,7 +8,7 @@ export function mount(root) {
   const checksBox = h("section", { class: "card" }, h("h2", { text: "This machine" }), h("p", { class: "muted", text: "Checking…" }));
   const intBox = h("div", { class: "int-list" }, h("p", { class: "muted", text: "Loading integrations…" }));
   root.append(h("h1", { text: "Setup" }),
-    h("p", { class: "lede", text: "Machine checks first, then each service Jarvis can connect to. Keys you paste here are stored on the Jarvis machine and never shown again." }),
+    h("p", { class: "lede", text: "Machine checks first, then each service Benji can connect to. Keys you paste here are stored on the Benji machine and never shown again." }),
     checksBox, h("h2", { class: "section-title", text: "Integrations" }), intBox);
 
   async function loadChecks() {

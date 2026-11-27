@@ -12,7 +12,7 @@ export function mount(root) {
   let alive = true;
   let retryTimer = null;
 
-  const pre = h("div", { class: "log wrap", tabindex: "0", role: "log", "aria-label": "Jarvis log" });
+  const pre = h("div", { class: "log wrap", tabindex: "0", role: "log", "aria-label": "Benji log" });
   const status = h("span", { class: "muted small", role: "status" });
   const search = h("input", { type: "search", id: "log-filter", placeholder: "Filter lines", autocomplete: "off", "aria-label": "Filter lines" });
   const followBtn = h("button", { type: "button", class: "btn", role: "switch" });

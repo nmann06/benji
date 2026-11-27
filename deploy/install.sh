@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Fresh-machine install of Jarvis on Linux: the Python environment, pinned requirements, model
-# downloads, echo cancellation for the microphone, and the systemd user units (jarvis and
-# jarvis-panel). Safe to run again: it only does what's missing, never overwrites .env, an
+# Fresh-machine install of Benji on Linux: the Python environment, pinned requirements, model
+# downloads, echo cancellation for the microphone, and the systemd user units (benji and
+# benji-panel). Safe to run again: it only does what's missing, never overwrites .env, an
 # existing unit file or an existing echo cancel config, and never restarts or stops anything.
 # Anything that needs sudo is printed at the end, not run.
 #
@@ -45,15 +45,15 @@ kept() { KEPT+=("$*"); echo "  already there: $*"; }
 need_sudo() { SUDO+=("$*"); echo "  needs sudo (listed at the end): $*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-case $ROOT in *[[:space:]]*) echo "The Jarvis folder's path has a space in it ($ROOT); move it somewhere without one." >&2; exit 1 ;; esac
+case $ROOT in *[[:space:]]*) echo "The Benji folder's path has a space in it ($ROOT); move it somewhere without one." >&2; exit 1 ;; esac
 cd "$ROOT"
 
 # ---- 1. what the machine needs ---------------------------------------------------------------
 say "Checking this machine"
-[ "$(uname -s)" = Linux ] || { echo "Jarvis needs Linux." >&2; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "Benji needs Linux." >&2; exit 1; }
 have python3 || { echo "python3 isn't installed." >&2; exit 1; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
-    { echo "Python 3.11 or newer is needed (Jarvis is developed on 3.12); this is $(python3 -V)." >&2; exit 1; }
+    { echo "Python 3.11 or newer is needed (Benji is developed on 3.12); this is $(python3 -V)." >&2; exit 1; }
 python3 -c 'import venv, ensurepip' 2>/dev/null || need_sudo "sudo apt install python3-venv   # the venv module is missing"
 have curl || need_sudo "sudo apt install curl   # needed to download models"
 
@@ -68,7 +68,7 @@ else
     echo "  Not an apt system: make sure PortAudio, PipeWire (with its echo-cancel module) and pactl are installed."
 fi
 if ! have nvidia-smi; then
-    echo "  No NVIDIA driver found (nvidia-smi). Jarvis listens on the GPU by default: install NVIDIA's driver,"
+    echo "  No NVIDIA driver found (nvidia-smi). Benji listens on the GPU by default: install NVIDIA's driver,"
     echo "  or after setup set 'Whisper device' to cpu and 'Whisper model' to small.en in the panel's Settings."
 fi
 
@@ -83,7 +83,7 @@ else
         python3 -m venv .venv && did "created .venv"
     fi
     .venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt && did "pinned requirements installed"
-    # --no-deps, as in the README: it lists tflite-runtime, which has no Python 3.12 build, and Jarvis runs it on ONNX
+    # --no-deps, as in the README: it lists tflite-runtime, which has no Python 3.12 build, and Benji runs it on ONNX
     if [ "$(.venv/bin/pip show openwakeword 2>/dev/null | sed -n 's/^Version: //p')" = 0.6.0 ]; then
         kept "openwakeword 0.6.0"
     else
@@ -162,7 +162,7 @@ else
     else
         .venv/bin/python -c 'from openwakeword.utils import download_models; download_models(["hey_jarvis"])' >/dev/null 2>&1 &&
             did "wake word (Hey Jarvis) is in place" || echo "  Couldn't fetch the wake word: check the internet connection and run this again."
-        whisper=$(.venv/bin/python -c 'from jarvis.settings import env_values; print(env_values().get("WHISPER_MODEL") or "large-v3-turbo")')
+        whisper=$(.venv/bin/python -c 'from benji.settings import env_values; print(env_values().get("WHISPER_MODEL") or "large-v3-turbo")')
         .venv/bin/python - "$whisper" <<'PY' && did "Whisper model $whisper is in place" || echo "  Couldn't fetch the Whisper model: check the internet connection and run this again."
 import sys
 from faster_whisper import download_model
@@ -175,8 +175,10 @@ PY
 fi
 
 # ---- 5. echo cancellation ----------------------------------------------------------------------
-say "Echo cancellation (so Jarvis hears \"stop\" over its own voice)"
-ECHO_CONF=$PIPEWIRE_DIR/60-jarvis-echo-cancel.conf
+say "Echo cancellation (so Benji hears \"stop\" over its own voice)"
+ECHO_CONF=$PIPEWIRE_DIR/60-benji-echo-cancel.conf
+# One installed before the rename is kept: a second would make the echo-cancel devices twice.
+[ -e "$PIPEWIRE_DIR/60-jarvis-echo-cancel.conf" ] && ECHO_CONF=$PIPEWIRE_DIR/60-jarvis-echo-cancel.conf
 if [ -e "$ECHO_CONF" ]; then
     kept "$ECHO_CONF"
 else
@@ -186,7 +188,7 @@ else
     case $speaker in ""|echo-cancel-*) speaker="" ;; esac
     mkdir -p "$PIPEWIRE_DIR"
     {
-        echo '# Echo cancellation for Jarvis: the microphone with the speakers'"'"' sound removed, so Jarvis can'
+        echo '# Echo cancellation for Benji: the microphone with the speakers'"'"' sound removed, so Benji can'
         echo '# hear "stop" while it is talking. Written by deploy/install.sh. The two target.object lines'
         echo '# pin the real microphone and speaker; without them PipeWire uses its defaults.'
         echo 'context.modules = ['
@@ -233,20 +235,20 @@ install_unit() {  # install_unit NAME [FALLBACK-TEXT]: from deploy/NAME.service 
     if [ -e "$dest" ] || [ -L "$dest" ]; then
         kept "$dest"
     elif [ -e "deploy/$name.service" ]; then
-        sed "s|%h/jarvis|$ROOT|g" "deploy/$name.service" > "$dest" && did "installed $dest"
+        sed "s|%h/benji|$ROOT|g" "deploy/$name.service" > "$dest" && did "installed $dest"
     elif [ -n "${2:-}" ]; then
         printf '%s\n' "$2" > "$dest" && did "installed $dest"
     else
         echo "  deploy/$name.service is missing: skipped $name"
     fi
 }
-install_unit jarvis
-install_unit jarvis-panel "[Unit]
-Description=Jarvis Panel (setup, settings and status web app)
+install_unit benji
+install_unit benji-panel "[Unit]
+Description=Benji Panel (setup, settings and status web app)
 
 [Service]
 WorkingDirectory=$ROOT
-ExecStart=$ROOT/.venv/bin/python -m jarvis.panel
+ExecStart=$ROOT/.venv/bin/python -m benji.panel
 Environment=PYTHONUNBUFFERED=1
 Restart=on-failure
 RestartSec=5
@@ -257,23 +259,23 @@ WantedBy=default.target"
 if [ $NO_SYSTEMD = 1 ]; then
     echo "  --no-systemd: left systemd alone."
 elif ! systemctl --user show-environment >/dev/null 2>&1; then
-    echo "  No systemd user session here: start the panel with  .venv/bin/python -m jarvis.panel  instead."
+    echo "  No systemd user session here: start the panel with  .venv/bin/python -m benji.panel  instead."
 else
     systemctl --user daemon-reload   # reads the new unit files; restarts nothing
-    # The panel works before Jarvis is configured, so it's started now (unless it's already running).
-    if systemctl --user is-active --quiet jarvis-panel; then
-        kept "jarvis-panel is already running (left as it is)"
-    elif [ -e "$UNIT_DIR/jarvis-panel.service" ]; then
-        systemctl --user enable --now jarvis-panel && did "jarvis-panel enabled and started"
+    # The panel works before Benji is configured, so it's started now (unless it's already running).
+    if systemctl --user is-active --quiet benji-panel; then
+        kept "benji-panel is already running (left as it is)"
+    elif [ -e "$UNIT_DIR/benji-panel.service" ]; then
+        systemctl --user enable --now benji-panel && did "benji-panel enabled and started"
     fi
-    # Jarvis itself needs its Anthropic key first, so it's left for you to start.
-    if systemctl --user is-active --quiet jarvis; then
-        kept "jarvis is already running (left as it is)"
+    # Benji itself needs its Anthropic key first, so it's left for you to start.
+    if systemctl --user is-active --quiet benji; then
+        kept "benji is already running (left as it is)"
     else
-        NEXT+=("When the Anthropic key is in (Setup page), start Jarvis and have it start at login:  systemctl --user enable --now jarvis")
+        NEXT+=("When the Anthropic key is in (Setup page), start Benji and have it start at login:  systemctl --user enable --now benji")
     fi
     [ "$(loginctl show-user "${USER:-$(id -un)}" -p Linger --value 2>/dev/null)" = yes ] ||
-        need_sudo "sudo loginctl enable-linger ${USER:-$(id -un)}   # optional: start Jarvis at boot without logging in"
+        need_sudo "sudo loginctl enable-linger ${USER:-$(id -un)}   # optional: start Benji at boot without logging in"
 fi
 
 # ---- summary -----------------------------------------------------------------------------------

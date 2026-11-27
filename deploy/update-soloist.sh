@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install the latest Spotify Soloist build and restart the service. Builds expire 90 days after
-# their build date (Jarvis warns in Discord before that), so run this every couple of months.
+# their build date (Benji warns in Discord before that), so run this every couple of months.
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

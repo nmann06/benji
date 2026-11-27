@@ -1,4 +1,4 @@
-"""hyde's nightly restart: whether now's a good time, and putting the Jarvis windows back after.
+"""hyde's nightly restart: whether now's a good time, and putting the Benji windows back after.
 
     python3 deploy/nightly_reboot.py check [--dry-run]   0: restart now (windows saved), 3: not now
     python3 deploy/nightly_reboot.py reopen              at boot: reopen the saved windows
@@ -7,24 +7,28 @@
 from 3:00 to 4:45), which restarts the machine when it exits 0. It says no unless all of these hold:
 
 - hyde has been up MIN_UPTIME_DAYS or more (so it's once in a while, not every night);
-- every Jarvis window (~/jarvis-wrapper) says it's idle: no turn going, no /manager thread working
+- every Benji window (~/benji-wrapper) says it's idle: no turn going, no /manager thread working
   or waiting on a dialog, nothing waiting out the usage limit (/keepitgoin). The windows say so in
-  $XDG_RUNTIME_DIR/jarvis-windows/<pid>.json (jarvis_code/presence.py); a window without one, or
+  $XDG_RUNTIME_DIR/benji-windows/<pid>.json (benji_code/presence.py); a window without one, or
   one gone quiet, counts as busy, so windows opened before that existed hold the restart off;
-- Jarvis itself isn't doing anything: nothing running in jarvis.service besides Jarvis (a reply
+- Benji itself isn't doing anything: nothing running in benji.service besides Benji (a reply
   being spoken, an alarm ringing, a project's `claude -p`), and no user service mid-run (job funnel);
 - no alarm in the next ALARM_MARGIN minutes (its briefing is written before it) and no timer
   running out in the next TIMER_MARGIN (running timers are saved and come back by themselves).
 
-Then it writes REOPEN: the Jarvis windows in the jarvis tmux (`tmux -L jarvis`, which jarvis-code
-starts over ssh: attached or detached, session names jarvis-1, jarvis-2...), every session of
-the owner's own tmux (folder, and the Jarvis window's conversation in it), and Jarvis windows
+Then it writes REOPEN: the Benji windows in the benji tmux (`tmux -L benji`, which benji-code
+starts over ssh: attached or detached, session names benji-1, benji-2...), every session of
+the owner's own tmux (folder, and the Benji window's conversation in it), and Benji windows
 opened outside tmux, which come back in tmux sessions of their own.
-At boot, deploy/jarvis-reopen.service runs `reopen`: the jarvis tmux sessions come back on that
-socket under the same names, started as jarvis_code/detach.py starts them, so `jarvis attach`
+At boot, deploy/benji-reopen.service runs `reopen`: the benji tmux sessions come back on that
+socket under the same names, started as benji_code/detach.py starts them, so `benji attach`
 finds them; the owner's own sessions come back as they were (`tmux attach -t <name>`). Each
-Jarvis window is reopened on its conversation with `jarvis -r <id>` (manager threads come back
+Benji window is reopened on its conversation with `benji -r <id>` (manager threads come back
 with it; nothing is sent, so no turn starts). A window that won't open doesn't stop the others.
+
+Benji was Jarvis before: windows still running from then report in jarvis-windows/ and sit on
+`tmux -L jarvis`, the service may still be jarvis.service and REOPEN jarvis-reopen.json, so
+those are read too (a jarvis tmux window comes back on the benji tmux).
 """
 
 import argparse
@@ -40,10 +44,15 @@ import time
 from datetime import datetime
 
 HOME = os.path.expanduser("~")
-JARVIS = os.path.join(HOME, "jarvis")
-WRAPPER = os.path.join(HOME, "jarvis-wrapper")
-WINDOWS = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "jarvis-windows")
-REOPEN = os.path.join(HOME, ".claude", "jarvis-reopen.json")
+BENJI = os.path.join(HOME, "benji")
+WRAPPER = os.path.join(HOME, "benji-wrapper")
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+WINDOWS = os.path.join(RUNTIME, "benji-windows")
+OLD_WINDOWS = os.path.join(RUNTIME, "jarvis-windows")  # windows from before the rename
+REOPEN = os.path.join(HOME, ".claude", "benji-reopen.json")
+OLD_REOPEN = os.path.join(HOME, ".claude", "jarvis-reopen.json")
+UNITS = ("benji", "jarvis")  # Benji's service, under its new name or its old one
+HOLD = os.path.join(HOME, ".claude", "no-nightly-reboot-until")  # epoch seconds: "not tonight"
 
 MIN_UPTIME_DAYS = 3
 FRESH = 30          # seconds: a window's file older than this means the window has stopped writing it
@@ -51,7 +60,8 @@ ALARM_MARGIN = 60   # minutes
 TIMER_MARGIN = 15   # minutes
 REOPEN_MAX_AGE = 6 * 3600  # seconds: an older REOPEN is from a restart that didn't happen
 NOT_NOW = 3
-JARVIS_SOCKET = "jarvis"  # detach.SOCKET: `tmux -L jarvis`
+BENJI_SOCKET = "benji"  # detach.SOCKET: `tmux -L benji`
+OLD_SOCKET = "jarvis"  # detach.OLD_SOCKET, before the rename
 
 
 def log(text):
@@ -66,7 +76,7 @@ def uptime_days():
 
 
 def wrapper_pids():
-    """The owner's running Jarvis windows: python ... jarvis-wrapper/launch.py."""
+    """The owner's running Benji windows: python ... benji-wrapper/launch.py."""
     pids = []
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -78,20 +88,28 @@ def wrapper_pids():
                 args = f.read().split(b"\0")
         except OSError:
             continue
-        if any(a.endswith(b"launch.py") and b"jarvis-wrapper" in a for a in args):
+        if any(a.endswith(b"launch.py") and (b"benji-wrapper" in a or b"jarvis-wrapper" in a)
+               for a in args):
             pids.append(int(name))
     return sorted(pids)
 
 
 def windows():
-    """[(pid, state or None)] for each running Jarvis window."""
+    """[(pid, state or None)] for each running Benji window. A window from before the rename
+    (in OLD_WINDOWS) is on the old tmux socket if it's in one of Benji's own."""
     out = []
     for pid in wrapper_pids():
-        try:
-            with open(os.path.join(WINDOWS, f"{pid}.json")) as f:
-                out.append((pid, json.load(f)))
-        except (OSError, ValueError):
-            out.append((pid, None))
+        state = None
+        for folder, socket_name in ((WINDOWS, BENJI_SOCKET), (OLD_WINDOWS, OLD_SOCKET)):
+            try:
+                with open(os.path.join(folder, f"{pid}.json")) as f:
+                    state = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if state.get("detached_tmux") and not state.get("tmux_socket"):
+                state["tmux_socket"] = socket_name
+            break
+        out.append((pid, state))
     return out
 
 
@@ -109,21 +127,24 @@ def systemctl_user(*args):
     return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True).stdout
 
 
-def jarvis_problems():
+def benji_problems():
     problems = []
-    main = systemctl_user("show", "jarvis", "-p", "MainPID", "--value").strip()
-    group = systemctl_user("show", "jarvis", "-p", "ControlGroup", "--value").strip()
-    try:
-        with open(f"/sys/fs/cgroup{group}/cgroup.procs") as f:
-            others = [p for p in f.read().split() if p != main]
-    except OSError:
-        others = []
-    for pid in others:
+    for unit in UNITS:
+        main = systemctl_user("show", unit, "-p", "MainPID", "--value").strip()
+        group = systemctl_user("show", unit, "-p", "ControlGroup", "--value").strip()
+        if not group:
+            continue
         try:
-            with open(f"/proc/{pid}/comm") as f:
-                problems.append(f"Jarvis is running {f.read().strip()} (pid {pid})")
+            with open(f"/sys/fs/cgroup{group}/cgroup.procs") as f:
+                others = [p for p in f.read().split() if p != main]
         except OSError:
-            pass
+            others = []
+        for pid in others:
+            try:
+                with open(f"/proc/{pid}/comm") as f:
+                    problems.append(f"Benji is running {f.read().strip()} (pid {pid})")
+            except OSError:
+                pass
     running = systemctl_user("list-units", "--type=service", "--state=activating", "--no-legend", "--plain")
     for line in running.splitlines():
         if line.split():
@@ -134,7 +155,7 @@ def jarvis_problems():
 def alarm_problems(now):
     problems = []
     try:
-        with open(os.path.join(JARVIS, "data", "alarms.json")) as f:
+        with open(os.path.join(BENJI, "data", "alarms.json")) as f:
             alarms = json.load(f).get("alarms", [])
     except (OSError, ValueError):
         alarms = []
@@ -143,7 +164,7 @@ def alarm_problems(now):
         if minutes < ALARM_MARGIN:
             problems.append(f"alarm at {alarm['at']} in {minutes:.0f} min")
     try:
-        with open(os.path.join(JARVIS, "data", "timers.json")) as f:
+        with open(os.path.join(BENJI, "data", "timers.json")) as f:
             timers = json.load(f)
     except (OSError, ValueError):
         timers = []
@@ -167,24 +188,25 @@ def tmux_panes():
 
 
 def layout(states):
-    """What REOPEN holds: [{"session": name, "windows": [{"cwd", "jarvis": None or session id}]}],
-    with "socket": "jarvis" on the sessions of the jarvis tmux (jarvis_code/detach.py)."""
-    jarvis_in = {}  # pane id -> the window's state
-    in_jarvis_tmux = {}  # session name -> the window's state
+    """What REOPEN holds: [{"session": name, "windows": [{"cwd", "benji": None or session id}]}],
+    with "socket": "benji" (or "jarvis", the old one) on the sessions of the benji tmux
+    (benji_code/detach.py)."""
+    benji_in = {}  # pane id -> the window's state
+    in_benji_tmux = {}  # session name -> the window's state
     outside = []
     panes = tmux_panes()
     for state in states:
         if state.get("detached_tmux"):
-            in_jarvis_tmux[state["detached_tmux"]] = state
+            in_benji_tmux[state["detached_tmux"]] = state
         elif state.get("tmux") in panes:
-            jarvis_in[state["tmux"]] = state
+            benji_in[state["tmux"]] = state
         else:
             outside.append(state)
     sessions = {}
     for pane, (session, window, path) in panes.items():
-        state = jarvis_in.get(pane)
+        state = benji_in.get(pane)
         entry = {"cwd": state["cwd"] if state else path,
-                 "jarvis": (state.get("session") or "") if state else None}
+                 "benji": (state.get("session") or "") if state else None}
         windows = sessions.setdefault(session, {})
         windows.setdefault(window, entry)  # split panes come back as one window
     out = [{"session": name, "windows": [w for _, w in sorted(windows.items())]}
@@ -193,10 +215,10 @@ def layout(states):
         name = f"window-{n}"
         while name in sessions:
             name += "x"
-        out.append({"session": name, "windows": [{"cwd": state["cwd"], "jarvis": state.get("session") or ""}]})
-    for name, state in sorted(in_jarvis_tmux.items()):
-        out.append({"session": name, "socket": JARVIS_SOCKET,
-                    "windows": [{"cwd": state["cwd"], "jarvis": state.get("session") or ""}]})
+        out.append({"session": name, "windows": [{"cwd": state["cwd"], "benji": state.get("session") or ""}]})
+    for name, state in sorted(in_benji_tmux.items()):
+        out.append({"session": name, "socket": state.get("tmux_socket") or BENJI_SOCKET,
+                    "windows": [{"cwd": state["cwd"], "benji": state.get("session") or ""}]})
     return out
 
 
@@ -207,9 +229,17 @@ def check(dry_run):
             log(f"not now: up {up:.1f} days, under {MIN_UPTIME_DAYS}")
             return NOT_NOW
         log(f"(up {up:.1f} days: the timer waits for {MIN_UPTIME_DAYS}; the rest as if it were time)")
+    try:
+        with open(HOLD) as f:
+            until = float(f.read().strip())
+    except (OSError, ValueError):
+        until = 0
+    if until > now:
+        log(f"not now: held off until {datetime.fromtimestamp(until):%Y-%m-%d %H:%M} ({HOLD})")
+        return NOT_NOW
     found = windows()
     problems = [p for p in (window_problem(pid, state, now) for pid, state in found) if p]
-    problems += jarvis_problems() + alarm_problems(now)
+    problems += benji_problems() + alarm_problems(now)
     if problems:
         log("not now: " + "; ".join(problems))
         return NOT_NOW
@@ -221,7 +251,7 @@ def check(dry_run):
     with open(REOPEN + ".tmp", "w") as f:
         json.dump(plan, f, indent=1)
     os.replace(REOPEN + ".tmp", REOPEN)
-    log(f"restarting: {len(found)} Jarvis window(s) idle, {len(plan['sessions'])} tmux session(s) saved")
+    log(f"restarting: {len(found)} Benji window(s) idle, {len(plan['sessions'])} tmux session(s) saved")
     return 0
 
 
@@ -243,17 +273,22 @@ def tmux(*args):
     return subprocess.run(["tmux", *args], capture_output=True, text=True)
 
 
+def conversation(window):
+    """The window's "benji" (a REOPEN written before the rename has "jarvis")."""
+    return window["benji"] if "benji" in window else window.get("jarvis")
+
+
 def command(window):
-    if window["jarvis"] is None:
+    if conversation(window) is None:
         return None
-    resume = ["-r", window["jarvis"]] if window["jarvis"] else []
-    return shlex.join([os.path.join(WRAPPER, "jarvis-code"), *resume])
+    resume = ["-r", conversation(window)] if conversation(window) else []
+    return shlex.join([os.path.join(WRAPPER, "benji-code"), *resume])
 
 
 def detach_module():
-    """jarvis_code/detach.py, loaded from its file (it's standard library only; importing the
+    """benji_code/detach.py, loaded from its file (it's standard library only; importing the
     package would pull in the whole window)."""
-    spec = importlib.util.spec_from_file_location("jarvis_detach", os.path.join(WRAPPER, "jarvis_code", "detach.py"))
+    spec = importlib.util.spec_from_file_location("benji_detach", os.path.join(WRAPPER, "benji_code", "detach.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -261,7 +296,7 @@ def detach_module():
 
 def window_environment():
     """What a window opened at boot runs with: this service's environment is bare, so what
-    jarvis-code had from a login over ssh is put back (claude in ~/.local/bin, truecolor)."""
+    benji-code had from a login over ssh is put back (claude in ~/.local/bin, truecolor)."""
     env = dict(os.environ)
     path = [p for p in env.get("PATH", "").split(":") if p]
     for p in ("/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", os.path.join(HOME, ".local", "bin")):
@@ -277,17 +312,17 @@ def window_environment():
     return env
 
 
-def reopen_jarvis_tmux(entry):
-    """A window of the jarvis tmux, back under its name on that socket."""
+def reopen_benji_tmux(entry):
+    """A window of the benji tmux, back under its name on that socket."""
     detach = detach_module()
     scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect"] if shutil.which("systemd-run") else []
     env = window_environment()
     name = entry["session"]
     for window in entry["windows"][:1]:  # a session there is one window
         cwd = window["cwd"] if os.path.isdir(window["cwd"]) else HOME
-        args = ["-r", window["jarvis"]] if window["jarvis"] else []
+        args = ["-r", conversation(window)] if conversation(window) else []
         detach.revive(name, cwd, args, env, scope)
-        log(f"reopened {name} on the jarvis tmux: {cwd}" + (f" (-r {window['jarvis']})" if args else ""))
+        log(f"reopened {name} on the benji tmux: {cwd}" + (f" ({shlex.join(args)})" if args else ""))
 
 
 def reopen_own_tmux(entry):
@@ -316,12 +351,16 @@ def reopen_own_tmux(entry):
 
 
 def reopen():
-    try:
-        with open(REOPEN) as f:
-            plan = json.load(f)
-    except (OSError, ValueError):
+    for path in (REOPEN, OLD_REOPEN):
+        try:
+            with open(path) as f:
+                plan = json.load(f)
+            break
+        except (OSError, ValueError):
+            continue
+    else:
         return 0
-    os.replace(REOPEN, REOPEN + ".done")  # once only, even if this fails halfway
+    os.replace(path, path + ".done")  # once only, even if this fails halfway
     if time.time() - plan.get("saved", 0) > REOPEN_MAX_AGE:
         log("saved windows are from a restart that didn't happen; leaving them")
         return 0
@@ -329,8 +368,8 @@ def reopen():
         log("no network after 3 minutes; reopening the windows anyway")
     for entry in plan.get("sessions", []):
         try:
-            if entry.get("socket") == JARVIS_SOCKET:
-                reopen_jarvis_tmux(entry)
+            if entry.get("socket") in (BENJI_SOCKET, OLD_SOCKET):
+                reopen_benji_tmux(entry)
             else:
                 reopen_own_tmux(entry)
         except Exception as err:  # one that won't open shouldn't stop the rest

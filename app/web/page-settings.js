@@ -9,7 +9,7 @@ export function mount(root) {
   const nav = h("nav", { class: "chips", "aria-label": "Setting groups" });
   const body = h("div", { class: "settings" }, h("p", { class: "muted", text: "Loading settings…" }));
   root.append(h("h1", { text: "Settings" }),
-    h("p", { class: "lede", text: "Changes are saved straight away. Most take effect when Jarvis restarts: the bar at the bottom appears when one does." }),
+    h("p", { class: "lede", text: "Changes are saved straight away. Most take effect when Benji restarts: the bar at the bottom appears when one does." }),
     nav, body);
 
   async function save(s, value, msgEl, rowEl) {

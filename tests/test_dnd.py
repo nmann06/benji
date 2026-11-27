@@ -1,4 +1,4 @@
-"""Do not disturb: Jarvis still answers what the owner asks, but says nothing it starts itself.
+"""Do not disturb: Benji still answers what the owner asks, but says nothing it starts itself.
 And get_time_in, with Vancouver pinned to UTC-7.
 
 Usage: python -m unittest tests.test_dnd (says nothing; the speaker, Discord and Claude are faked)
@@ -11,8 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from jarvis import alerts, mcp_server, notify, tools, voice
-from jarvis.tools import clock, dnd
+from benji import alerts, mcp_server, notify, tools, voice
+from benji.tools import clock, dnd
 
 
 class Dnd(unittest.TestCase):
@@ -67,7 +67,7 @@ class Alerts(Dnd):
 
 
 class Terminal(unittest.TestCase):
-    """`jarvis -a`: the reply is queued on the answer channel; a plain alert isn't."""
+    """`benji -a`: the reply is queued on the answer channel; a plain alert isn't."""
 
     def setUp(self):
         patch = mock.patch.object(alerts, "_queue", alerts.queue.Queue())
@@ -75,8 +75,8 @@ class Terminal(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def test_alert_goes_on_the_voice_channel(self):
-        alerts.say("Claude Code is finished in jarvis.")
-        self.assertEqual(alerts._queue.get_nowait(), ("voice", "Claude Code is finished in jarvis."))
+        alerts.say("Claude Code is finished in benji.")
+        self.assertEqual(alerts._queue.get_nowait(), ("voice", "Claude Code is finished in benji."))
 
     def test_aloud_reply_goes_on_the_answer_channel(self):
         brain = mock.Mock()
@@ -111,7 +111,7 @@ class TellOwner(unittest.TestCase):
                 mock.patch.dict(notify._sinks, {"voice": lambda t: None}, clear=True), \
                 mock.patch.object(dnd, "active", return_value=False):
             self.assertEqual(mcp_server._tell("The build passed.", aloud=True),
-                             "Jarvis will say it now.")
+                             "Benji will say it now.")
 
 
 class SayPlease(Dnd):
@@ -129,7 +129,7 @@ class SayPlease(Dnd):
 
 
 class Wording(unittest.TestCase):
-    """What Claude and the owner are told matches: answers go on, only Jarvis's own talk stops."""
+    """What Claude and the owner are told matches: answers go on, only Benji's own talk stops."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

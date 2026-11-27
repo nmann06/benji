@@ -2,6 +2,6 @@
 
 import sys
 
-from jarvis_panel.app import main
+from benji_panel.app import main
 
 sys.exit(main())

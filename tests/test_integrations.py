@@ -16,7 +16,7 @@ from unittest import mock
 
 import requests
 
-from jarvis import integrations, settings
+from benji import integrations, settings
 
 SECRET = "sk-secret-value-123456"
 
@@ -79,7 +79,7 @@ class Listing(Base):
         for needle in (r"hyde", r"nate\b", r"nmann", r"/home/", r"tail3c1c60", r"mannn"):
             self.assertIsNone(re.search(needle, text, re.I), needle)
         self.assertIsNone(re.search(r"[\w.]+@[\w.]+\.\w+", text), "an email address")
-        self.assertNotIn("~/jarvis", text)
+        self.assertNotIn("~/benji", text)
 
     def test_secrets_are_reported_set_never_shown(self):
         self.write_env(ANTHROPIC_API_KEY=SECRET, ICLOUD_CALENDAR="Home")
@@ -127,8 +127,8 @@ class Listing(Base):
             integrations.login_command("nope")
 
     def test_importing_is_light(self):
-        code = ("import sys; import jarvis.integrations; "
-                "bad = [m for m in ('torch', 'jarvis.config', 'faster_whisper', 'requests', 'caldav', "
+        code = ("import sys; import benji.integrations; "
+                "bad = [m for m in ('torch', 'benji.config', 'faster_whisper', 'requests', 'caldav', "
                 "'googleapiclient', 'sounddevice') if m in sys.modules]; print(bad)")
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              cwd=settings.ROOT, timeout=30)
@@ -193,7 +193,7 @@ class Tests(Base):
 
     def test_discord_only_reads_the_bot_profile(self):
         self.write_env(DISCORD_TOKEN=SECRET)
-        calls = self.http(lambda m, u, **kw: Reply(200, {"username": "jarvis"}))
+        calls = self.http(lambda m, u, **kw: Reply(200, {"username": "benji"}))
         r = integrations.test("discord")
         self.assertTrue(r["ok"])
         self.assertIn("user ID", r["message"])  # owner id not set yet
@@ -215,7 +215,7 @@ class Tests(Base):
         self.assertFalse(integrations.test("trello")["ok"])
 
     def test_spotify_refreshes_an_old_token_and_lists_devices(self):
-        self.write_env(SPOTIFY_CLIENT_ID="client1234", SPOTIFY_SPEAKER="Jarvis")
+        self.write_env(SPOTIFY_CLIENT_ID="client1234", SPOTIFY_SPEAKER="Benji")
         token = self.data / "spotify-token.json"
         self.assertIn("Not signed in", integrations.test("spotify")["message"])
         token.write_text(json.dumps({"access_token": "old", "refresh_token": "r1", "expires_at": 0}))
@@ -225,7 +225,7 @@ class Tests(Base):
                 return Reply(200, {"access_token": "new", "expires_in": 3600, "refresh_token": "r2"})
             self.assertEqual((method, url), ("GET", "https://api.spotify.com/v1/me/player/devices"))
             self.assertEqual(kw["headers"]["Authorization"], "Bearer new")
-            return Reply(200, {"devices": [{"name": "Jarvis"}, {"name": "Phone"}]})
+            return Reply(200, {"devices": [{"name": "Benji"}, {"name": "Phone"}]})
         self.http(handler)
         r = integrations.test("spotify")
         self.assertTrue(r["ok"], r)
@@ -270,11 +270,11 @@ class Tests(Base):
             self.assertIn("expired", r["message"])
 
     def test_icloud(self):
-        self.write_env(ICLOUD_USER="someone@example.com", ICLOUD_APP_PASSWORD="abcd-efgh", ICLOUD_CALENDAR="Jarvis")
+        self.write_env(ICLOUD_USER="someone@example.com", ICLOUD_APP_PASSWORD="abcd-efgh", ICLOUD_CALENDAR="Benji")
         import caldav
         from caldav.lib import error
         cal = mock.Mock()
-        cal.get_display_name.return_value = "Jarvis"
+        cal.get_display_name.return_value = "Benji"
         client = mock.Mock()
         client.principal.return_value.calendars.return_value = [cal, cal]
         with mock.patch.object(caldav, "DAVClient", return_value=client) as dav:
@@ -284,7 +284,7 @@ class Tests(Base):
         self.assertLessEqual(dav.call_args.kwargs["timeout"], 10)
         cal.get_display_name.return_value = "Other"
         with mock.patch.object(caldav, "DAVClient", return_value=client):
-            self.assertIn("no calendar called Jarvis", integrations.test("icloud")["message"])
+            self.assertIn("no calendar called Benji", integrations.test("icloud")["message"])
         client.principal.side_effect = error.AuthorizationError("401 for abcd-efgh")
         with mock.patch.object(caldav, "DAVClient", return_value=client):
             r = integrations.test("icloud")
@@ -373,7 +373,7 @@ class Tests(Base):
         self.assertIn("funnel --bg 8766", r["message"])
         self.assertNotIn(SECRET, r["message"])
         calls.side_effect = lambda *a, **k: Reply(404)
-        self.assertIn("Restart Jarvis", integrations.test("mcp")["message"])
+        self.assertIn("Restart Benji", integrations.test("mcp")["message"])
 
     def test_claude_code(self):
         status = lambda out: subprocess.CompletedProcess([], 0, out, "")

@@ -1,4 +1,4 @@
-name: Build Jarvis Panel
+name: Build Benji Panel
 
 # Builds the desktop app (app/) with PyInstaller on Windows and Linux. Run it by hand from the Actions
 # tab ("Run workflow"), or it runs when a push changes app/. Download the zip or tarball from the run's
@@ -47,25 +47,25 @@ jobs:
         run: python -m pip install -r requirements.txt -r requirements-build.txt
 
       - name: Build with PyInstaller
-        run: python -m PyInstaller --noconfirm --clean jarvis-panel.spec
+        run: python -m PyInstaller --noconfirm --clean benji-panel.spec
 
       - name: Check that the built app starts
-        run: dist/jarvis-panel/jarvis-panel --version
+        run: dist/benji-panel/benji-panel --version
         shell: bash
 
       - name: Pack (Linux)
         if: runner.os == 'Linux'
-        run: tar -czf jarvis-panel-linux.tar.gz -C dist jarvis-panel
+        run: tar -czf benji-panel-linux.tar.gz -C dist benji-panel
 
       - name: Pack (Windows)
         if: runner.os == 'Windows'
-        run: Compress-Archive -Path dist/jarvis-panel -DestinationPath jarvis-panel-windows.zip
+        run: Compress-Archive -Path dist/benji-panel -DestinationPath benji-panel-windows.zip
         shell: pwsh
 
       - uses: actions/upload-artifact@v4
         with:
-          name: jarvis-panel-${{ runner.os }}
+          name: benji-panel-${{ runner.os }}
           path: |
-            app/jarvis-panel-linux.tar.gz
-            app/jarvis-panel-windows.zip
+            app/benji-panel-linux.tar.gz
+            app/benji-panel-windows.zip
           if-no-files-found: error

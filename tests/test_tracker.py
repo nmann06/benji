@@ -13,9 +13,9 @@ from datetime import date, datetime, time
 from pathlib import Path
 from unittest import mock
 
-from jarvis import alarms, routines
-from jarvis.tools import tracker
-from jarvis.tools.clock import TZ
+from benji import alarms, routines
+from benji.tools import tracker
+from benji.tools.clock import TZ
 
 GOALS = {"daily": [("study", "", 2, 0), ("take supplements", "", 2, 0), ("read 10 min", "", 2, 0),
                    ("10 min chinese", "", 2, 0), ("bed before 12:30", "bed", 2, 0),
@@ -332,7 +332,7 @@ class AutoTicks(unittest.TestCase):
                 mock.patch.object(tracker, "goals", side_effect=RuntimeError("no sheet")), \
                 mock.patch.object(tracker.threading, "Thread", thread), \
                 mock.patch.object(tracker.log, "exception") as logged, \
-                mock.patch("jarvis.tools.kasa.switch_all", lambda state: "Lights off, sir."), \
+                mock.patch("benji.tools.kasa.switch_all", lambda state: "Lights off, sir."), \
                 mock.patch.object(alarms, "alarms", lambda: []), \
                 mock.patch.object(routines, "_first_event_note", lambda now, channel: ""):
             self.assertTrue(routines.goodnight("voice").startswith("Goodnight, sir."))
@@ -352,7 +352,7 @@ class AutoTicks(unittest.TestCase):
 
 class Goals(unittest.TestCase):
     def test_parse_goals_tab(self):
-        grid = [["Weight", "Daily goals", "Jarvis ticks it from", "Bonus", "", "Weight",
+        grid = [["Weight", "Daily goals", "Benji ticks it from", "Bonus", "", "Weight",
                  "Weekly goals", "Target / week", "", "Setting", "Value"],
                 [2, "read 10 min", "", 0.1, "", 3, "gym", 3, "", "Target accuracy", 0.75],
                 ["", "", "", "", "", "", "cardio", 2, "", "Up by", 0.375],  # 9:00 AM

@@ -1,7 +1,7 @@
-"""A small stand-in for the Jarvis panel server (docs/panel-api.md), for testing the web UI and
+"""A small stand-in for the Benji panel server (docs/panel-api.md), for testing the web UI and
 the desktop shell without touching the real service.
 
-    /home/nate/jarvis/.venv/bin/python app/tests/mock_server.py --port 18767 --token TEMP
+    /home/nate/benji/.venv/bin/python app/tests/mock_server.py --port 18767 --token TEMP
 
 Test controls (no token needed, mock only):
     POST /__mock/scenario {"name": "normal|hooks_off|voice_off|starting|stopped|env_broken|empty|failing|long_logs|slow"}
@@ -48,17 +48,17 @@ def fresh_settings():
           "Send each request twice and use whichever answers first: fewer slow starts, a little more cost", value="off"),
         S("HISTORY_CHARS", "Claude", "Conversation memory (characters)", "int", "480000",
           "Conversations are kept whole up to this size (about 120k tokens), then the oldest quarter goes"),
-        S("VOICE_ENABLED", "Voice", "Voice", "bool", "on", 'Listen for "Hey Jarvis" and talk'),
-        S("TTS_LENGTH_SCALE", "Voice", "Speech speed", "float", "1.0", "How slowly Jarvis talks: over 1 is slower", value="1.1"),
+        S("VOICE_ENABLED", "Voice", "Voice", "bool", "on", 'Listen for "Hey Benji" and talk'),
+        S("TTS_LENGTH_SCALE", "Voice", "Speech speed", "float", "1.0", "How slowly Benji talks: over 1 is slower", value="1.1"),
         S("WAKE_THRESHOLD", "Listening", "Wake sensitivity threshold", "float", "0.5",
-          "Wake word score needed to wake Jarvis: lower wakes more easily"),
+          "Wake word score needed to wake Benji: lower wakes more easily"),
         S("WHISPER_MODEL", "Listening", "Speech recognition model", "choice", "small.en",
           "Which Whisper model turns your voice into text", ["tiny.en", "base.en", "small.en", "medium.en"]),
         S("BRIEFING_TIME", "Listening", "Briefing time", "text", "7:45", "When the morning briefing is ready (24-hour)"),
         S("DND", "Do not disturb", "Do not disturb", "bool", "off", "No spoken alerts. Applies at once", value="off"),
-        S("ANTHROPIC_API_KEY", "Accounts & keys", "Anthropic API key", "secret", "", "Change it in ~/jarvis/.env",
+        S("ANTHROPIC_API_KEY", "Accounts & keys", "Anthropic API key", "secret", "", "Change it in ~/benji/.env",
           secret=True, is_set=True),
-        S("DISCORD_TOKEN", "Accounts & keys", "Discord bot token", "secret", "", "Change it in ~/jarvis/.env",
+        S("DISCORD_TOKEN", "Accounts & keys", "Discord bot token", "secret", "", "Change it in ~/benji/.env",
           secret=True, is_set=False),
     ]
 
@@ -73,7 +73,7 @@ def fresh_integrations(failing=False):
          "fields": [{"key": "ANTHROPIC_API_KEY", "label": "API key", "secret": True, "set": True, "value": None,
                      "help": "Starts with sk-ant-"}],
          "login": None, "configured": True, "testable": True},
-        {"id": "discord", "name": "Discord", "required": False, "summary": "Messages to your #jarvis channel.",
+        {"id": "discord", "name": "Discord", "required": False, "summary": "Messages to your #benji channel.",
          "steps": ["Create an application at [the developer portal](https://discord.com/developers/applications).",
                    "Under Bot, press `Reset Token` and copy it.",
                    "Invite the bot to your server, then paste the channel id."],
@@ -84,9 +84,9 @@ def fresh_integrations(failing=False):
          "login": None, "configured": False, "testable": True},
         {"id": "google", "name": "Google (calendar, mail, sheets)", "required": False,
          "summary": "Calendar, Gmail and the job sheet.",
-         "steps": ["Put `google_client.json` in the Jarvis folder.", "Press **Sign in** and finish in the browser that opens."],
+         "steps": ["Put `google_client.json` in the Benji folder.", "Press **Sign in** and finish in the browser that opens."],
          "fields": [],
-         "login": {"label": "Sign in", "command": ["python", "-m", "jarvis.google_login"]},
+         "login": {"label": "Sign in", "command": ["python", "-m", "benji.google_login"]},
          "configured": False, "testable": True},
         {"id": "<img src=x onerror=alert(1)>", "name": "<b>Odd name</b> & friends", "required": False,
          "summary": "<script>alert(1)</script> untrusted summary",
@@ -102,8 +102,8 @@ CHECKS = [
     {"id": "mic", "name": "Microphone", "ok": True, "detail": "echo-cancelled source found", "fix": ""},
     {"id": "speaker", "name": "Speaker", "ok": True, "detail": "default sink: Built-in Audio", "fix": ""},
     {"id": "echo", "name": "Echo cancellation", "ok": False, "detail": "module-echo-cancel is not loaded",
-     "fix": "Copy deploy/60-jarvis-echo-cancel.conf to ~/.config/pipewire/pipewire-pulse.conf.d/ and restart PipeWire."},
-    {"id": "service", "name": "Jarvis service", "ok": True, "detail": "active (running) since 07:02", "fix": ""},
+     "fix": "Copy deploy/60-benji-echo-cancel.conf to ~/.config/pipewire/pipewire-pulse.conf.d/ and restart PipeWire."},
+    {"id": "service", "name": "Benji service", "ok": True, "detail": "active (running) since 07:02", "fix": ""},
 ]
 
 KINDS = ["stopped_unprompted", "missed_wake", "false_wake", "misheard", "missed_stop", "wrong_answer"]
@@ -188,7 +188,7 @@ async def auth_mw(request, handler):
         got = hdr[7:]
     if not hmac.compare_digest(got.encode(), tok.encode()):
         if path.startswith("/api/"):
-            return err("Not signed in. Open the panel from the Jarvis app.", 401)
+            return err("Not signed in. Open the panel from the Benji app.", 401)
         return web.Response(status=401, text="Not signed in")
     if request.method not in ("GET", "HEAD") and request.content_type != "application/json" and request.method != "DELETE":
         return err("Send JSON.", 415)
@@ -266,7 +266,7 @@ async def events(request):
 
 async def get_settings(request):
     m = request.app[APP]
-    return web.json_response({"categories": CATEGORIES, "settings": m["settings"], "env": "/home/nate/jarvis/.env"})
+    return web.json_response({"categories": CATEGORIES, "settings": m["settings"], "env": "/home/nate/benji/.env"})
 
 
 async def post_settings(request):
@@ -288,7 +288,7 @@ async def post_settings(request):
     if s["key"] == "DND":
         return web.json_response({"message": "Do not disturb updated.", "restart": False})
     m["restart_needed"] = True
-    return web.json_response({"message": f"{s['label']}: {v or s['default']}. Restart Jarvis to apply.", "restart": True})
+    return web.json_response({"message": f"{s['label']}: {v or s['default']}. Restart Benji to apply.", "restart": True})
 
 
 async def post_secrets(request):
@@ -315,7 +315,7 @@ async def post_service(request):
     if m["scenario"] == "slow":
         await asyncio.sleep(2)
     if m["scenario"] == "env_broken" and act != "stop":
-        return err("Jarvis can't load .env: CLAUDE_EFFORT must be low, medium or high. Fix it on the Settings page, then try again.")
+        return err("Benji can't load .env: CLAUDE_EFFORT must be low, medium or high. Fix it on the Settings page, then try again.")
     m["service"] = "inactive" if act == "stop" else "active"
     if act in ("restart", "start"):
         m["restart_needed"] = False
@@ -323,19 +323,19 @@ async def post_service(request):
             m["scenario"], m["hooks"], m["state"] = "normal", True, "idle"
             await push(m, {"type": "hooks", "live": True, "t": time.time()})
             await push(m, {"type": "state", "state": "idle", "t": time.time()})
-    return web.json_response({"message": f"Jarvis {act} done."})
+    return web.json_response({"message": f"Benji {act} done."})
 
 
 async def post_mute(request):
     m = request.app[APP]
     if not m["hooks"]:
-        return err("Jarvis has no voice hooks yet; restart it first.", 409)
+        return err("Benji has no voice hooks yet; restart it first.", 409)
     m["muted"] = bool((await request.json()).get("muted"))
     return web.json_response({"muted": m["muted"]})
 
 
 def log_lines(m):
-    base = [f"Nov 01 07:{i % 60:02d}:{i % 60:02d} hyde jarvis[812]: {t}" for i, t in enumerate(
+    base = [f"Nov 01 07:{i % 60:02d}:{i % 60:02d} hyde benji[812]: {t}" for i, t in enumerate(
         ["voice: wake score 0.91", "stt: 'what time is it' (310 ms)", "llm: first token 640 ms",
          "tts: speaking 2 sentences", "<script>alert('log')</script> raw html in a log line", "state: idle"] * 8)]
     if m["scenario"] == "long_logs":
@@ -358,7 +358,7 @@ async def logs_stream(request):
         while True:
             await asyncio.sleep(0.7)
             i += 1
-            await resp.write(f"data: {json.dumps({'line': f'Nov 01 08:00:{i % 60:02d} hyde jarvis[812]: live line {i}'})}\n\n".encode())
+            await resp.write(f"data: {json.dumps({'line': f'Nov 01 08:00:{i % 60:02d} hyde benji[812]: live line {i}'})}\n\n".encode())
     except (ConnectionResetError, asyncio.CancelledError):
         pass
     return resp
@@ -399,7 +399,7 @@ async def get_job(request):
 async def get_checks(request):
     m = request.app[APP]
     if m["scenario"] == "hooks_off":
-        return web.json_response({"checks": CHECKS[:6] + [dict(CHECKS[6], ok=False, detail="active, but started before voice hooks", fix="Restart Jarvis.")]})
+        return web.json_response({"checks": CHECKS[:6] + [dict(CHECKS[6], ok=False, detail="active, but started before voice hooks", fix="Restart Benji.")]})
     return web.json_response({"checks": CHECKS})
 
 
@@ -437,7 +437,7 @@ async def report_apply(request):
     s["value"] = r["suggestion"]["value"]
     r["status"] = "fixed"
     m["restart_needed"] = True
-    return web.json_response({"message": f"{s['label']} set to {s['value']}. Restart Jarvis to apply.", "restart": True})
+    return web.json_response({"message": f"{s['label']} set to {s['value']}. Restart Benji to apply.", "restart": True})
 
 
 async def report_status(request):

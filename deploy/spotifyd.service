@@ -1,6 +1,6 @@
 [Unit]
-Description=spotifyd: Spotify device "Jarvis" on Jarvis's speaker
-# Plays through the user's PipeWire session, like Jarvis.
+Description=spotifyd: Spotify device "Benji" on Benji's speaker
+# Plays through the user's PipeWire session, like Benji.
 After=pipewire.service pipewire-pulse.service wireplumber.service network-online.target
 Wants=pipewire.service pipewire-pulse.service wireplumber.service
 

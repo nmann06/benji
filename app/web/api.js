@@ -24,13 +24,13 @@ export async function api(method, path, body) {
     });
   } catch (e) {
     onNetworkFail();
-    throw new ApiError("Can't reach Jarvis Panel. Check that the Jarvis machine is on and Tailscale is connected.", 0, true);
+    throw new ApiError("Can't reach Benji Panel. Check that the Benji machine is on and Tailscale is connected.", 0, true);
   }
   let data = null;
   try { data = await res.json(); } catch { /* not JSON */ }
   if (res.status === 401) {
     onUnauthorized();
-    throw new ApiError((data && data.error) || "Not signed in. Open the panel from the Jarvis Panel app.", 401);
+    throw new ApiError((data && data.error) || "Not signed in. Open the panel from the Benji Panel app.", 401);
   }
   if (!res.ok) {
     throw new ApiError((data && data.error) || `The server answered ${res.status}.`, res.status);

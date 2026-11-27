@@ -7,7 +7,7 @@ import time
 
 import anthropic
 
-from jarvis import config
+from benji import config
 
 
 def main():

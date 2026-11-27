@@ -10,8 +10,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from jarvis import alarms
-from jarvis.tools.clock import TZ
+from benji import alarms
+from benji.tools.clock import TZ
 
 NOW = datetime(2026, 11, 22, 0, 30, tzinfo=TZ)
 
@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
 class TonightsPhrases(Base):
     def test_cancel_and_make_it(self):
         self.have(at(8, 30))
-        self.assertEqual(self.say("Hey Jarvis, cancel that alarm and make it 840."),
+        self.assertEqual(self.say("Hey Benji, cancel that alarm and make it 840."),
                          "Alarm moved from eight thirty to eight forty today.")
         self.assertEqual(self.times(), [at(8, 40)])
 
@@ -358,10 +358,10 @@ class OnlyWhenToldTo(Base):
         ('create an alarm for 5 so I can adjust the heat', '05:00'),
     ]
     MOVE = [
-        ('Hey Jarvis, cancel that alarm and make it 840.', '08:40'),
+        ('Hey Benji, cancel that alarm and make it 840.', '08:40'),
         ('Cancel my alarm and change it to 840.', '08:40'),
         ('change my alarm to 840.', '08:40'),
-        ('Jarvis, change my alarm to 8:40', '08:40'),
+        ('Benji, change my alarm to 8:40', '08:40'),
         ('can you change my alarm to 840', '08:40'),
         ('can I change my alarm to 9', '09:00'),
         ('actually make my alarm 8:45', '08:45'),
@@ -390,7 +390,7 @@ class OnlyWhenToldTo(Base):
         ('replace my alarm with 9', '09:00'),
         ('wake me up 30 minutes earlier', '08:00'),
         ('move my alarm to 10 before my meeting', '10:00'),
-        ('Jarvis, could you push my alarm to 9', '09:00'),
+        ('Benji, could you push my alarm to 9', '09:00'),
         ('please move that alarm to 7:45', '07:45'),
         ('update my alarm to 6', '06:00'),
         ('bump my alarm back 5 minutes', '08:35'),

@@ -6,16 +6,16 @@ Usage: python -m unittest tests.test_lights (switches nothing; the switches are 
 import unittest
 from unittest import mock
 
-from jarvis.tools import kasa
+from benji.tools import kasa
 
 ON = ["Lights on.", "lights on", "Light on", "Turn the lights on.", "Turn on the lights.",
-      "Jarvis, lights on please.", "Hey Jarvis, turn on the lights", "Switch the lights on",
+      "Benji, lights on please.", "Hey Benji, turn on the lights", "Switch the lights on",
       "Can you turn the lights on for me, please?", "All lights on", "Turn all the lights on",
-      "Turn on all of the lights", "OK Jarvis, lights on, sir.", "Put the lights on",
+      "Turn on all of the lights", "OK Benji, lights on, sir.", "Put the lights on",
       "Turn my lights on"]
 OFF = ["Lights off.", "lights out", "Turn off the lights.", "Turn the lights off, please.",
        "Could you turn off the lights?", "Kill the lights", "Turn the lights out",
-       "Jarvis, lights off", "Switch off all the lights", "All the lights off now"]
+       "Benji, lights off", "Switch off all the lights", "All the lights off now"]
 NOT = ["Are the lights on?", "Turn off the bedroom light", "Turn light 1 off",
        "Turn the lights on at seven", "Lights on in five minutes", "Which lights are on?",
        "Turn off the lights and play some music", "Turn on the lamp", "Is light two on?",
@@ -44,8 +44,8 @@ class Phrases(unittest.TestCase):
             self.assertEqual(kasa.all_lights_request(text), "off", text)
 
     def test_toggle(self):
-        for text in ("Hey Jarvis, lights.", "lights", "Lights please.", "toggle the lights",
-                     "Jarvis, the lights."):
+        for text in ("Hey Benji, lights.", "lights", "Lights please.", "toggle the lights",
+                     "Benji, the lights."):
             self.assertEqual(kasa.all_lights_request(text), "toggle", text)
 
     def test_not_bare(self):

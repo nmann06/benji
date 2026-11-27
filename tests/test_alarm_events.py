@@ -11,8 +11,8 @@ from pathlib import Path
 from datetime import date, datetime, timedelta
 from unittest import mock
 
-from jarvis import alarms, routines
-from jarvis.tools.clock import TZ
+from benji import alarms, routines
+from benji.tools.clock import TZ
 
 NOW = datetime(2026, 10, 28, 22, 30, tzinfo=TZ)  # Wednesday evening
 TOMORROW = date(2026, 10, 29)
@@ -59,9 +59,9 @@ class Fake:
         self.patches = [
             mock.patch.object(alarms, "alarms", lambda: sorted(self.stored, key=lambda a: a["at"])),
             mock.patch.object(alarms, "add", self.add),
-            mock.patch("jarvis.tools.icloud_calendar.events", self.calendar),
-            mock.patch("jarvis.tools.kasa.switch_all", lambda state: "Lights off, sir."),
-            mock.patch("jarvis.tools.tracker.goodnight_said"),  # no habit tracker sheet
+            mock.patch("benji.tools.icloud_calendar.events", self.calendar),
+            mock.patch("benji.tools.kasa.switch_all", lambda state: "Lights off, sir."),
+            mock.patch("benji.tools.tracker.goodnight_said"),  # no habit tracker sheet
         ]
         for p in self.patches:
             p.start()
@@ -78,7 +78,7 @@ def set_alarm(fake, when, channel="voice", now=NOW):
 
 
 def goodnight(fake, channel="voice", now=NOW):
-    with fake, mock.patch("jarvis.routines.datetime") as dt:
+    with fake, mock.patch("benji.routines.datetime") as dt:
         dt.now.return_value = now
         return routines.goodnight(channel)
 
@@ -145,7 +145,7 @@ class SettingAlarms(unittest.TestCase):
         self.assertNotIn("Heads up", set_alarm(Fake([later]), at(7, 55)))
 
     def test_calendar_error(self):
-        with self.assertLogs("jarvis.alarms", "WARNING"):
+        with self.assertLogs("benji.alarms", "WARNING"):
             reply = set_alarm(Fake([LAB], calendar_error=OSError("no network")), at(7, 55))
         self.assertEqual(reply, "Alarm set for seven fifty five tomorrow.")
 
@@ -153,7 +153,7 @@ class SettingAlarms(unittest.TestCase):
         fake, gate = Fake([LAB]), threading.Event()
         fake.calendar = lambda start, end: gate.wait(2) and []
         with mock.patch.object(alarms, "CALENDAR_TIMEOUT", 0.1), \
-                self.assertLogs("jarvis.alarms", "WARNING"):
+                self.assertLogs("benji.alarms", "WARNING"):
             try:
                 reply = set_alarm(fake, at(7, 55))
             finally:
@@ -168,7 +168,7 @@ class RealStore(unittest.TestCase):
     def test_morning_alarm_through_add(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(alarms, "PATH", Path(tmp) / "alarms.json"), \
-                mock.patch("jarvis.tools.icloud_calendar.events", lambda start, end: []):
+                mock.patch("benji.tools.icloud_calendar.events", lambda start, end: []):
             self.assertEqual(alarms._set(at(9, 30), None, NOW, "voice"), "Alarm set for nine thirty tomorrow.")
             self.assertEqual(alarms._set(at(9, 30), None, NOW, "discord"),
                              "You already have an alarm at 9:30 AM tomorrow, sir.")
@@ -205,7 +205,7 @@ class Goodnight(unittest.TestCase):
         self.assertIn("Your first event today is", reply)
 
     def test_calendar_error(self):
-        with self.assertLogs("jarvis.alarms", "WARNING"):
+        with self.assertLogs("benji.alarms", "WARNING"):
             reply = goodnight(Fake([LAB], calendar_error=OSError("no network")))
         self.assertEqual(reply, "Goodnight, sir. There's no alarm set for the morning.")
 

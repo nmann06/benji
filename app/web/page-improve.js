@@ -4,8 +4,8 @@ import { needRestart } from "./store.js";
 import { serviceAction } from "./service.js";
 
 export const KINDS = [
-  ["stopped_unprompted", "Jarvis stopped without me saying stop"],
-  ["missed_wake", "I said Hey Jarvis and it didn’t wake"],
+  ["stopped_unprompted", "Benji stopped without me saying stop"],
+  ["missed_wake", "I said Hey Benji and it didn’t wake"],
   ["false_wake", "It woke by itself"],
   ["misheard", "It misheard me"],
   ["missed_stop", "It didn’t stop when I said stop"],
@@ -34,17 +34,17 @@ export function mount(root, { store }) {
   }
 
   root.append(h("h1", { text: "Improve" }),
-    h("p", { class: "lede", text: "When Jarvis gets something wrong, press the matching button right away, even mid-conversation. The press saves the last 30 seconds of audio and what Jarvis was doing; nothing else is recorded." }),
+    h("p", { class: "lede", text: "When Benji gets something wrong, press the matching button right away, even mid-conversation. The press saves the last 30 seconds of audio and what Benji was doing; nothing else is recorded." }),
     grid,
     h("div", { class: "note-row" }, h("label", { for: "report-note", text: "Note for the next report (optional)" }), note),
     liveNote, live,
     h("h2", { class: "section-title", text: "Reports" }), list);
 
   const NO_AUDIO = {
-    needs_restart: "Voice hooks aren't live, so reports are saved without audio. Restart Jarvis (Home page) to turn audio capture on.",
+    needs_restart: "Voice hooks aren't live, so reports are saved without audio. Restart Benji (Home page) to turn audio capture on.",
     voice_off: "Voice is turned off in Settings, so reports are saved without audio.",
-    starting: "Jarvis is still starting up. Reports are saved without audio until it's ready (a minute or two).",
-    down: "Jarvis isn't running, so reports are saved without audio. Start it on the Home page.",
+    starting: "Benji is still starting up. Reports are saved without audio until it's ready (a minute or two).",
+    down: "Benji isn't running, so reports are saved without audio. Start it on the Home page.",
   };
   function drawHooks() {
     liveNote.textContent = store.conn === "ok" && !store.hooks ? (NO_AUDIO[store.hooksReason] || NO_AUDIO.needs_restart) : "";
@@ -108,18 +108,19 @@ export function mount(root, { store }) {
     const ctx = r.context || {};
     const det = h("details", { class: "ctx" }, h("summary", { text: "What was happening" }));
     const bits = [];
-    if (ctx.peak_wake_score != null) bits.push(["Peak wake score", `${ctx.peak_wake_score} (needs ${ctx.threshold ?? "?"})`]);
+    const PHRASE = { hey_benji: "Hey Benji", benji: "Benji", hey_jarvis: "Hey Jarvis" };
+    if (ctx.peak_wake_score != null) bits.push(["Peak wake score", `${ctx.peak_wake_score} (needs ${ctx.threshold ?? "?"})${PHRASE[ctx.peak_wake_phrase] ? `, ${PHRASE[ctx.peak_wake_phrase]}` : ""}`]);
     if (ctx.states && ctx.states.length) bits.push(["States", ctx.states.map((s) => `${s.state}${s.t ? ` @ ${new Date(s.t * 1000).toLocaleTimeString()}` : ""}`).join(" → ")]);
     if (ctx.stop_events && ctx.stop_events.length) bits.push(["Stop checks", ctx.stop_events.map((e) => JSON.stringify(e)).join("; ")]);
     const turns = ctx.turns || [];
     for (const t of turns) {
       const at = t.time ? ` @ ${new Date(t.time).toLocaleTimeString()}` : "";
       bits.push([`You said${at}`, t.heard || "(nothing heard)"]);
-      bits.push(["Jarvis", t.reply || t.outcome || "(no reply)"]);
+      bits.push(["Benji", t.reply || t.outcome || "(no reply)"]);
     }
     const ex = ctx.last_exchange || {};
     if (!turns.length && ex.heard) bits.push(["You said", ex.heard]);
-    if (!turns.length && (ex.said || ex.reply)) bits.push(["Jarvis said", ex.said || ex.reply]);
+    if (!turns.length && (ex.said || ex.reply)) bits.push(["Benji said", ex.said || ex.reply]);
     if (ctx.prompt) bits.push(["Report said", ctx.prompt]);
     if (!bits.length) bits.push(["", "No context was recorded."]);
     det.append(h("dl", {}, ...bits.flatMap(([k, v]) => k ? [h("dt", { text: k }), h("dd", { text: v })] : [h("dd", { class: "wide", text: v })])));
@@ -147,7 +148,7 @@ export function mount(root, { store }) {
   }
 
   async function remove(r) {
-    const ok = await confirmDialog({ title: "Delete this report?", body: ["The report and its audio are deleted from the Jarvis machine. This can't be undone."], confirmLabel: "Delete report", danger: true });
+    const ok = await confirmDialog({ title: "Delete this report?", body: ["The report and its audio are deleted from the Benji machine. This can't be undone."], confirmLabel: "Delete report", danger: true });
     if (!ok) return;
     try {
       await del(`api/reports/${encodeURIComponent(r.id)}`);
@@ -161,7 +162,7 @@ export function mount(root, { store }) {
     const sg = r.suggestion;
     const ok = await confirmDialog({
       title: "Change a setting?",
-      body: [sg.text, `This sets ${sg.key} to ${sg.value}. It takes effect when Jarvis restarts, and you can change it back on the Settings page.`],
+      body: [sg.text, `This sets ${sg.key} to ${sg.value}. It takes effect when Benji restarts, and you can change it back on the Settings page.`],
       confirmLabel: "Apply change",
     });
     if (!ok) return;
@@ -182,9 +183,9 @@ export function mount(root, { store }) {
   function offerRestart(id) {
     const card = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
     if (!card) return;
-    const b = h("button", { type: "button", class: "btn", text: "Restart Jarvis now…" });
+    const b = h("button", { type: "button", class: "btn", text: "Restart Benji now…" });
     b.addEventListener("click", () => serviceAction("restart"));
-    card.querySelector(".suggestion").append(h("p", { class: "applied" }, icon("check"), "Saved. Restart Jarvis for it to take effect."), b);
+    card.querySelector(".suggestion").append(h("p", { class: "applied" }, icon("check"), "Saved. Restart Benji for it to take effect."), b);
   }
 
   function draw() {
@@ -198,7 +199,7 @@ export function mount(root, { store }) {
     }
     if (loadError) list.append(h("p", { class: "error-note", text: `Couldn't load reports: ${loadError}` }));
     else if (loaded && !reports.length && !pending.length) {
-      list.append(h("p", { class: "empty", text: "No reports yet. When Jarvis gets something wrong, press one of the buttons above and it will show up here with the audio and a suggestion." }));
+      list.append(h("p", { class: "empty", text: "No reports yet. When Benji gets something wrong, press one of the buttons above and it will show up here with the audio and a suggestion." }));
     }
     for (const r of reports) list.append(reportCard(r));
   }

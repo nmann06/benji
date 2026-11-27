@@ -1,6 +1,6 @@
 """Behaviour checks for the web UI against the mock server (headless Chromium).
 
-    /home/nate/jarvis/.venv/bin/python app/tests/behaviour.py
+    /home/nate/benji/.venv/bin/python app/tests/behaviour.py
 
 Starts mock_server.py on a temp port with a throwaway token. Never touches the real panel.
 """
@@ -129,7 +129,7 @@ def main():
             check("needs_restart says a restart is needed for the light and audio capture", "needs a restart for the light and audio capture" in txt)
             check("light is unknown", page.locator(".light.big").get_attribute("data-state") == "unknown")
             check("mute disabled", page.locator("button[role=switch]").first.is_disabled())
-            page.click(".hooks-note button:has-text('Restart Jarvis')")
+            page.click(".hooks-note button:has-text('Restart Benji')")
             page.click("#dialog button:has-text('Restart')")
             page.wait_for_timeout(2000)
             check("after restart the hooks note is gone and light is idle", page.locator(".hooks-note").inner_text() == "" and page.locator(".light.big").get_attribute("data-state") == "idle")
@@ -138,7 +138,7 @@ def main():
             mock("/__mock/scenario", {"name": "voice_off"})
             go("home")
             txt = page.locator(".hooks-note").inner_text()
-            check("voice_off says voice is off and does not offer a restart", "Voice is turned off" in txt and "Restart Jarvis" not in txt and page.locator(".hooks-note a[href='#settings']").count() == 1, txt)
+            check("voice_off says voice is off and does not offer a restart", "Voice is turned off" in txt and "Restart Benji" not in txt and page.locator(".hooks-note a[href='#settings']").count() == 1, txt)
             check("voice_off light words", "Voice is turned off" in page.locator(".light-sub").inner_text())
             mock("/__mock/scenario", {"name": "starting"})
             go("home")
@@ -147,7 +147,7 @@ def main():
             mock("/__mock/scenario", {"name": "stopped"})
             go("home")
             txt = page.locator(".hooks-note").inner_text()
-            check("down offers Start, not Restart", "isn't running" in txt and page.locator(".hooks-note button:has-text('Start Jarvis')").count() == 1 and "needs a restart" not in txt, txt)
+            check("down offers Start, not Restart", "isn't running" in txt and page.locator(".hooks-note button:has-text('Start Benji')").count() == 1 and "needs a restart" not in txt, txt)
             go("improve")
             check("improve line for down", "isn't running" in page.locator("#hooks-line").inner_text())
             mock("/__mock/scenario", {"name": "env_broken"})

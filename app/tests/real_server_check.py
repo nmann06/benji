@@ -1,8 +1,8 @@
-"""The web UI against the REAL panel server (jarvis/panel/), on a temp port with a temp token, data
+"""The web UI against the REAL panel server (benji/panel/), on a temp port with a temp token, data
 directory and .env. systemctl, journalctl, git and tailscale are faked, check_env is stubbed, and the
 voice hooks are simulated in this process (no mic, no sound). No real service or data is touched.
 
-    /home/nate/jarvis/.venv/bin/python app/tests/real_server_check.py [outdir]
+    /home/nate/benji/.venv/bin/python app/tests/real_server_check.py [outdir]
 
 Does not press anything that would call /api/service, a sign-in or an integration test.
 """
@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from jarvis import events, settings  # noqa: E402
-from jarvis.panel import hooks, reports, server  # noqa: E402
+from benji import events, settings  # noqa: E402
+from benji.panel import hooks, reports, server  # noqa: E402
 
 TOKEN = "temp-real-check-token-0123456789"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/panel-real-shots")
@@ -41,7 +41,7 @@ def serve_in_thread(port, tmp):
             if "is-active" in joined:
                 return 0, "active"
             if "journalctl" in joined and "-f" not in args:
-                return 0, "\n".join(f"Nov 01 09:00:{i:02d} hyde jarvis[1]: real-server log line {i}" for i in range(30))
+                return 0, "\n".join(f"Nov 01 09:00:{i:02d} hyde benji[1]: real-server log line {i}" for i in range(30))
             if "rev-parse" in joined:
                 return 0, "abc1234"
             return 0, ""

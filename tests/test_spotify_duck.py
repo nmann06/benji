@@ -1,4 +1,4 @@
-"""Turning the music down on another Spotify device while Jarvis listens: what's saved, set and
+"""Turning the music down on another Spotify device while Benji listens: what's saved, set and
 put back, and that duck() never waits on Spotify.
 
 Usage: python -m unittest tests.test_spotify_duck (calls no Spotify; the Web API is faked)
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jarvis.tools import spotify
+from benji.tools import spotify
 
 
 class Player:
@@ -57,7 +57,7 @@ class RemoteDuck(unittest.TestCase):
                       mock.patch.object(spotify, "TOKEN_FILE", token),
                       mock.patch.object(spotify, "REMOTE_DUCK_LEVEL", 0.2),
                       mock.patch.object(spotify.config, "SPOTIFY_CLIENT_ID", "client"),
-                      mock.patch.object(spotify.config, "SPOTIFY_SPEAKER", "Jarvis")):
+                      mock.patch.object(spotify.config, "SPOTIFY_SPEAKER", "Benji")):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.dir.cleanup)
@@ -78,8 +78,8 @@ class RemoteDuck(unittest.TestCase):
         self.assertEqual(player.puts[-1], ("dev1", 60))
         self.assertFalse(self.file.exists())
 
-    def test_leaves_jarvis_own_speaker_alone(self):
-        player = self.player(name="jarvis")
+    def test_leaves_benji_own_speaker_alone(self):
+        player = self.player(name="benji")
         spotify._remote_duck(True)
         self.assertEqual(player.puts, [])
         self.assertFalse(self.file.exists())
@@ -111,7 +111,7 @@ class RemoteDuck(unittest.TestCase):
         self.assertEqual(player.puts, [("pause", "dev1")])
         self.assertFalse(self.file.exists())
 
-    def test_asking_jarvis_to_pause_keeps_it_paused(self):
+    def test_asking_benji_to_pause_keeps_it_paused(self):
         player = self.player(name="iPhone", supports_volume=False)
         spotify._remote_duck(True)
         self.assertEqual(spotify.spotify_control("pause", 0), "Paused.")
@@ -183,7 +183,7 @@ class RemoteDuck(unittest.TestCase):
         player = self.player(volume=60)
         spotify._remote_duck(True)
         player.fail = RuntimeError("Spotify: API rate limit exceeded")
-        with self.assertLogs("jarvis.spotify", "WARNING"):
+        with self.assertLogs("benji.spotify", "WARNING"):
             spotify._remote_duck_quietly(False)  # the put-back fails: still at 12
         self.assertTrue(self.file.exists())
         player.fail = None
@@ -195,7 +195,7 @@ class RemoteDuck(unittest.TestCase):
     def test_errors_are_only_logged(self):
         player = self.player()
         player.fail = RuntimeError("Spotify: API rate limit exceeded")
-        with self.assertLogs("jarvis.spotify", "WARNING"):
+        with self.assertLogs("benji.spotify", "WARNING"):
             spotify._remote_duck_quietly(True)
         self.assertFalse(self.file.exists())
 

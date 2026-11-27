@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from jarvis import notify
-from jarvis.tools import timers
+from benji import notify
+from benji.tools import timers
 
 
 class Timers(unittest.TestCase):

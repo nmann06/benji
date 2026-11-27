@@ -1,0 +1,31 @@
+"""The local task offer (see benji.local_task): Claude decides a request is real work and
+asks "Local task, sir?"; the owner's yes is heard by the voice loop or the Discord bot, not by
+Claude, and they start it."""
+
+from benji import local_task
+from benji.tools import asker, tool
+
+
+@tool("Offer to do a piece of work as a local task: a Claude Code session in a window on this "
+      "computer that works on it by itself for as long as it takes and saves the result to "
+      "OneDrive (class work) or Google Drive. Use it when the owner asks you to actually do a "
+      "job rather than tell them something: homework (\"do my 353 prelab\", \"finish the lab "
+      "report\", \"solve assignment three\"), writing a report, essay or document, coding "
+      "something, working on files. Not for anything you can answer or do yourself with your "
+      "other tools (what's due, the calendar, a quick explanation or sum, an email draft, a "
+      "note, a todo, a timer), not when they ask for a project or are telling you how to start "
+      "one you're setting up (start_project), and not for work on the project that's open "
+      "(project_message). After calling it, reply with exactly "
+      "what it tells you to say.",
+      request={"type": "string", "description": "The job in the owner's words (fix obvious "
+               "mishearings), with any details from this conversation it will need"},
+      name={"type": "string", "description": "Two to four words to call it by, e.g. "
+            "'353 prelab'"})
+def offer_local_task(request, name):
+    channel = asker.get()
+    if channel not in ("voice", "discord"):
+        return ("Local tasks start only when the owner asks for one directly. Tell them to say "
+                "\"local task: \" and the job, or to use /local in Discord.")
+    local_task.offer(channel, request, name)
+    return (f"Reply with exactly \"{local_task.QUESTION}\" and nothing else. Their yes or no "
+            "is handled without you.")

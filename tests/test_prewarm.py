@@ -1,4 +1,4 @@
-"""The usage-window prompt sent before each alarm (jarvis/prewarm.py): what's due, that it is
+"""The usage-window prompt sent before each alarm (benji/prewarm.py): what's due, that it is
 sent once, that the child never gets an API key, and that failures are retried. Uses a stub in
 place of Claude Code and temporary files: nothing is sent to Claude, the API or the alert socket.
 
@@ -15,8 +15,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from jarvis import alarms, prewarm
-from jarvis.tools.clock import TZ
+from benji import alarms, prewarm
+from benji.tools.clock import TZ
 
 ALARM = datetime(2026, 11, 22, 8, 40, tzinfo=TZ)
 DUE = ALARM - timedelta(minutes=90)  # 07:10
@@ -70,11 +70,11 @@ class Child(unittest.TestCase):
            "ANTHROPIC_BASE_URL": "http://x", "ANTHROPIC_AUTH_TOKEN": "t",
            "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_USE_VERTEX": "1", "CLAUDECODE": "1",
            "CLAUDE_CODE_OAUTH_TOKEN": "o", "CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_EFFORT": "low",
-           "CLAUDE_MODEL": "m", "JARVIS_WINDOW": "w", "JARVIS_LOCAL_TASK": "t"}
+           "CLAUDE_MODEL": "m", "BENJI_WINDOW": "w", "BENJI_LOCAL_TASK": "t"}
 
     def test_environment(self):
         env = prewarm.child_env(self.ENV)
-        self.assertEqual(env, {"PATH": "/usr/bin", "HOME": "/home/x", "JARVIS_PROJECT": "1"})
+        self.assertEqual(env, {"PATH": "/usr/bin", "HOME": "/home/x", "BENJI_PROJECT": "1"})
 
     def test_command_is_the_cheapest(self):
         cmd = prewarm.command("/x/claude")
@@ -99,8 +99,8 @@ class Child(unittest.TestCase):
             self.assertEqual(prewarm.send(claude, self.ENV), "")
             seen = out.read_text().split("\n")
         self.assertFalse([l for l in seen if l.startswith(("ANTHROPIC", "CLAUDE"))])
-        self.assertIn("JARVIS_PROJECT=1", seen)
-        self.assertTrue(seen[-3].startswith("/tmp/jarvis-prewarm-") or "jarvis-prewarm-" in seen[-3])
+        self.assertIn("BENJI_PROJECT=1", seen)
+        self.assertTrue(seen[-3].startswith("/tmp/benji-prewarm-") or "benji-prewarm-" in seen[-3])
         self.assertEqual(seen[-2], "0")  # nothing in its working directory
 
     def test_failures_are_reported(self):

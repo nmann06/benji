@@ -1,32 +1,33 @@
-# Jarvis from a terminal
+# Benji from a terminal
 
-    jarvis                                     the Jarvis window (Claude Code, in blue, auto mode)
-    jarvis -c                                  the window, continuing the last conversation here
-    jarvis --mode default                      the window, asking before each tool as usual
-    jarvis-grey                                the window in grey, without the big JARVIS letters
-    jarvis attach                              back to a window detached with /tmux (over ssh)
-    jarvis what quizzes do I have next week    ask Jarvis something
-    jarvis "what's on tomorrow?" -a
+    benji                                     the Benji window (Claude Code, in blue, auto mode)
+    benji -c                                  the window, continuing the last conversation here
+    benji --mode default                      the window, asking before each tool as usual
+    benji-grey                                the window in grey, without the big BENJI letters
+    benji attach                              back to a window detached with /tmux (over ssh)
+    benji what quizzes do I have next week    ask Benji something
+    benji "what's on tomorrow?" -a
 
 With nothing after it (or with the window's options: `-c`, `-r` to pick a conversation,
-`--model`, `--plain`, `--colour red`, `--compact`, `-p "first prompt"`, `--help`), `jarvis` opens the Jarvis window: Claude
-Code with a screen of its own, answering as Jarvis, in auto mode. It opens in the current folder
-(on the Windows laptop, once step 3 below is done; `jarvis --hyde` opens it in your home folder
-on hyde). See "The Jarvis window" in the README.
+`--model`, `--plain`, `--colour red`, `--compact`, `-p "first prompt"`, `--help`), `benji` opens the Benji window: Claude
+Code with a screen of its own, answering as Benji, in auto mode. It opens in the current folder
+(on the Windows laptop, once step 3 below is done; `benji --hyde` opens it in your home folder
+on hyde). See "The Benji window" in the README.
 
-Anything else is a question: the reply is printed, and `-a` also has Jarvis say it out loud (on
-hyde's speakers), as a short spoken reply. Questions go to the running Jarvis service
-(deploy/ask.py over its local socket, see jarvis/alerts.py), so it has all its tools and
+Anything else is a question: the reply is printed, and `-a` also has Benji say it out loud (on
+hyde's speakers), as a short spoken reply. Questions go to the running Benji service
+(deploy/ask.py over its local socket, see benji/alerts.py), so it has all its tools and
 remembers your last few questions. Quote a question that has an apostrophe in it.
 
 ## On hyde
 
-Already set up: `~/.bashrc` has the `jarvis` command (open a new terminal, or `source ~/.bashrc`).
+Already set up: `~/.bashrc` has the `benji` command (open a new terminal, or `source ~/.bashrc`);
+`jarvis`, its old name, does the same.
 
 Over ssh, the window runs in a tmux session of its own that you never see: type `/tmux` in it
-to detach, and it keeps running on hyde (through a dropped connection too). `jarvis attach`
+to detach, and it keeps running on hyde (through a dropped connection too). `benji attach`
 gets back to it; with several detached it lists them (folder, when started) to pick one.
-`jarvis --no-tmux` opens a window without it.
+`benji --no-tmux` opens a window without it.
 
 ## On the Windows laptop (PowerShell)
 
@@ -38,17 +39,17 @@ gets back to it; with several detached it lists them (folder, when started) to p
 
    (that asks for hyde's password one last time).
 
-2. The `jarvis` command, added to your PowerShell profile:
+2. The `benji` command, added to your PowerShell profile:
 
        Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force
        New-Item -Force -ItemType Directory (Split-Path $PROFILE) | Out-Null
-       ssh nate@100.71.163.55 cat ~/jarvis/deploy/jarvis.ps1 | Add-Content $PROFILE
+       ssh nate@100.71.163.55 cat ~/benji/deploy/benji.ps1 | Add-Content $PROFILE
        . $PROFILE
 
-   Then `jarvis what's the weather` works in any new PowerShell window (it asks hyde, so it needs
+   Then `benji what's the weather` works in any new PowerShell window (it asks hyde, so it needs
    Tailscale on; hyde is 100.71.163.55 there).
 
-3. The Jarvis window on this laptop, so `jarvis` opens it here without ssh. It needs Claude Code
+3. The Benji window on this laptop, so `benji` opens it here without ssh. It needs Claude Code
    (signed in) and Python 3.10+ on Windows first:
 
        irm https://claude.ai/install.ps1 | iex
@@ -56,17 +57,19 @@ gets back to it; with several detached it lists them (folder, when started) to p
 
    Open a new PowerShell, run `claude` once to sign in (the same account as on hyde), then:
 
-       jarvis --update
+       benji --update
 
-   That copies the window from hyde into `%LOCALAPPDATA%\Jarvis` and gives it its own Python
-   environment. Afterwards `jarvis` (and `-c`, `-r`, ...) runs it on this laptop, on this laptop's
-   files and Claude Code, with no Tailscale needed; the Jarvis MCP tools come along with your
-   claude.ai account. `jarvis --hyde` still opens it on hyde over ssh, and `jarvis --update` again
+   That copies the window from hyde into `%LOCALAPPDATA%\Benji` and gives it its own Python
+   environment. Afterwards `benji` (and `-c`, `-r`, ...) runs it on this laptop, on this laptop's
+   files and Claude Code, with no Tailscale needed; the Benji MCP tools come along with your
+   claude.ai account. `benji --hyde` still opens it on hyde over ssh, and `benji --update` again
    picks up changes made to the window on hyde.
 
-   Set up before the window existed? Run the `ssh ... | Add-Content $PROFILE` line and
-   `. $PROFILE` again: the new `jarvis` replaces the old one (`notepad $PROFILE` to delete the
-   old copy, if you like).
+   Set up before the window existed, or before Jarvis was renamed Benji? Run the
+   `ssh ... | Add-Content $PROFILE` line and `. $PROFILE` again: the new `benji` replaces the old
+   one, and `jarvis` becomes another name for it (`notepad $PROFILE` to delete the old copy, if
+   you like). A window installed in `%LOCALAPPDATA%\Jarvis` is used from there until
+   `%LOCALAPPDATA%\Benji` exists.
 
 The window wants a terminal with 24-bit colour and the mouse (Windows Terminal has both). Hold
 Shift while dragging to select text the terminal's own way; a plain drag selects inside the

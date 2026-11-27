@@ -6,7 +6,7 @@ Scenarios (run in one go, each in a fresh child process so Qt starts clean):
   local   token file found -> connects, window shows the panel, light follows states, survives an outage
   paste   no token anywhere -> dialog; wrong token -> clear error; right token -> connects and stores it 0600
   refused nothing listening -> dialog says so; Retry works once the server is up
-Never reads the real data/panel-token: JARVIS_PANEL_* variables point at temp files.
+Never reads the real data/panel-token: BENJI_PANEL_* variables point at temp files.
 """
 
 import json
@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent
-MOCK_PY = "/home/nate/jarvis/.venv/bin/python"
+MOCK_PY = "/home/nate/benji/.venv/bin/python"
 TOKEN = "throwaway-shell-token-0123456789"
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else "/tmp/panel-shell-shots")
 
@@ -66,10 +66,10 @@ def child(scenario):
     from PySide6.QtWidgets import QApplication
 
     sys.path.insert(0, str(APP))
-    from jarvis_panel import config
-    from jarvis_panel.app import Controller
+    from benji_panel import config
+    from benji_panel.app import Controller
 
-    port = int(os.environ["JARVIS_PANEL_PORT"])
+    port = int(os.environ["BENJI_PANEL_PORT"])
     app = QApplication(["shell-check"])
     app.setQuitOnLastWindowClosed(False)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -140,7 +140,7 @@ def child(scenario):
         ctl.set_float(True)
         check("close hides to tray when a tray exists, else would quit", ctl.window.can_hide == ctl.have_tray)
         check("no token file written for the local source", not (config.config_dir() / "token").exists())
-        from jarvis_panel.lightpaint import light_icon
+        from benji_panel.lightpaint import light_icon
         for st in ("idle", "listening", "thinking", "speaking", "unknown"):
             light_icon(st, 1.0, 96).pixmap(96, 96).save(str(OUT / f"tray-{st}.png"))
 
@@ -193,17 +193,17 @@ def child(scenario):
 def run(scenario):
     port = free_port()
     tmp = Path(tempfile.mkdtemp(prefix="panel-shell-"))
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", JARVIS_PANEL_CONFIG_DIR=str(tmp / "cfg"), JARVIS_PANEL_HOST="127.0.0.1",
-               JARVIS_PANEL_PORT=str(port), QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu",
-               JARVIS_PANEL_REDUCED_MOTION="0")
-    env.pop("JARVIS_PANEL_TOKEN_FILE", None)
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", BENJI_PANEL_CONFIG_DIR=str(tmp / "cfg"), BENJI_PANEL_HOST="127.0.0.1",
+               BENJI_PANEL_PORT=str(port), QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu",
+               BENJI_PANEL_REDUCED_MOTION="0")
+    env.pop("BENJI_PANEL_TOKEN_FILE", None)
     mock = None
     if scenario == "local":
         (tmp / "tok").write_text(TOKEN + "\n")
-        env["JARVIS_PANEL_TOKEN_FILE"] = str(tmp / "tok")
+        env["BENJI_PANEL_TOKEN_FILE"] = str(tmp / "tok")
     if scenario == "refused":
         (tmp / "tok").write_text(TOKEN + "\n")
-        env["JARVIS_PANEL_TOKEN_FILE"] = str(tmp / "tok")
+        env["BENJI_PANEL_TOKEN_FILE"] = str(tmp / "tok")
     else:
         mock = start_mock(port)
     print(f"[{scenario}]", flush=True)
