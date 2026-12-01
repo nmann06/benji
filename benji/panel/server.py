@@ -17,7 +17,7 @@ from pathlib import Path
 from aiohttp import web
 
 from benji import settings
-from benji.panel import hooks, reports, wake
+from benji.panel import hooks, power, reports, wake
 
 log = logging.getLogger("benji.panel")
 
@@ -43,6 +43,7 @@ JOBS = web.AppKey("jobs", dict)
 TASKS = web.AppKey("tasks", list)
 RECORDER = web.AppKey("recorder", wake.Recorder)
 RETRAIN = web.AppKey("retrain", wake.Retrain)
+SAMPLER = web.AppKey("sampler", power.Sampler)
 
 
 class Fail(Exception):
@@ -515,6 +516,26 @@ async def report_status(request):
     return web.json_response(report)
 
 
+async def report_add_note(request):
+    text = (await _body(request)).get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise Fail(400, '"text" must be some text.')
+    report = await asyncio.to_thread(reports.add_note, request.match_info["id"], text.strip()[:MAX_NOTE])
+    if report is None:
+        raise _no_report()
+    return web.json_response(report)
+
+
+async def report_delete_note(request):
+    try:
+        report = reports.delete_note(request.match_info["id"], int(request.match_info["n"]))
+    except (ValueError, IndexError):
+        raise Fail(404, "There's no such note.") from None
+    if report is None:
+        raise _no_report()
+    return web.json_response(report)
+
+
 async def report_delete(request):
     if not reports.delete(request.match_info["id"]):
         raise _no_report()
@@ -530,6 +551,31 @@ async def get_stats(request):
         raise Fail(400, "days must be a number.") from None
     days = max(1, min(days, MAX_STATS_DAYS))
     return web.json_response(await asyncio.to_thread(reports.stats, days))
+
+
+# Power
+
+async def get_power(request):
+    try:
+        days = int(request.query.get("days", "14"))
+    except ValueError:
+        raise Fail(400, "days must be a number.") from None
+    days = max(1, min(days, MAX_STATS_DAYS))
+    config = await asyncio.to_thread(power.load_config)
+    result = await asyncio.to_thread(power.history, days, config)
+    now = request.app[SAMPLER].latest
+    if now is None or time.time() - now["t"] > 3 * power.SAMPLE_SECONDS:
+        now = None  # the sampler hasn't read anything lately
+    return web.json_response({**result, "now": now, "config": config,
+                              "period": power.period(time.time())})
+
+
+async def post_power_config(request):
+    try:
+        config = await asyncio.to_thread(power.set_config, await _body(request))
+    except ValueError as e:
+        raise Fail(400, str(e)) from None
+    return web.json_response({"config": config})
 
 
 # Wake word
@@ -611,6 +657,9 @@ async def _start_hub(app):
     task = asyncio.create_task(app[HUB].run())
     app[TASKS].append(task)
     task.add_done_callback(app[TASKS].remove)
+    task = asyncio.create_task(app[SAMPLER].run())
+    app[TASKS].append(task)
+    task.add_done_callback(app[TASKS].remove)
 
 
 async def _close_streams(app):
@@ -627,7 +676,7 @@ async def _stop_tasks(app):
 def create_app(token):
     app = web.Application(middlewares=[guard])
     app[TOKEN], app[HUB], app[JOBS], app[TASKS] = token, hooks.Hub(), {}, []
-    app[RECORDER], app[RETRAIN] = wake.Recorder(), wake.Retrain()
+    app[RECORDER], app[RETRAIN], app[SAMPLER] = wake.Recorder(), wake.Retrain(), power.Sampler()
     app.on_startup.append(_start_hub)
     app.on_shutdown.append(_close_streams)
     app.on_cleanup.append(_stop_tasks)
@@ -652,8 +701,12 @@ def create_app(token):
     r.add_get("/api/reports/{id}/audio", report_audio)
     r.add_post("/api/reports/{id}/apply", report_apply)
     r.add_post("/api/reports/{id}/status", report_status)
+    r.add_post("/api/reports/{id}/notes", report_add_note)
+    r.add_delete("/api/reports/{id}/notes/{n}", report_delete_note)
     r.add_delete("/api/reports/{id}", report_delete)
     r.add_get("/api/stats", get_stats)
+    r.add_get("/api/power", get_power)
+    r.add_post("/api/power/config", post_power_config)
     r.add_get("/api/wake", get_wake)
     r.add_post("/api/wake/record", wake_record)
     r.add_post("/api/wake/record/stop", wake_record_stop)

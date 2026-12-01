@@ -158,6 +158,10 @@ similar. Benji saves the report inside its own process, with what it heard as th
 - `POST /api/reports/<id>/apply`: applies the suggestion through `set_setting`, returns
   `{"message": "...", "restart": true}`.
 - `POST /api/reports/<id>/status` `{"status": "open|fixed|dismissed"}`.
+- `POST /api/reports/<id>/notes` `{"text": "..."}`: adds a note to a saved report (the owner's,
+  any time after the press); returns the report, whose `notes` is `[{"t": 1793500000.0, "text": "..."}]`,
+  oldest first (missing on a report with none). `note` stays what was typed or said at the press.
+- `DELETE /api/reports/<id>/notes/<n>`: removes the n-th added note (from 0); returns the report.
 - `DELETE /api/reports/<id>`: deletes the report and its audio.
 
 ### Wake word
@@ -229,6 +233,30 @@ than a setting.
 
 Built from `data/latency.jsonl` and `data/reports/`.
 
+`GET /api/power?days=14`: hyde's electricity use (`benji/panel/power.py`).
+
+```json
+{"now": {"t": 1796147463.2, "cpu": 9.5, "gpu": 14.2, "rest": 6.0, "chg": 0.0, "system": 29.7,
+         "wall": 33.8, "ac": true, "measured": false, "screen": false,
+         "battery": {"status": "Full", "percent": 100, "watts": 0.0, "ac": true},
+         "sensors": {"cpu": true, "gpu": true}},
+ "days": [{"date": "2026-12-01", "kwh": 0.42, "cost": 0.05, "coverage": 0.53,
+           "parts_kwh": {"cpu": 0.12, "gpu": 0.2, "rest": 0.1, "chg": 0.0}}],
+ "recent": [{"t": 1796061600, "wall": 34.1, "cpu": 9.8, "gpu": 14.1}, {"t": 1796062500}],
+ "summary": {"kwh": 0.42, "cost": 0.05, "hours": 12.7, "avg_w": 33.1, "cost_per_month": 2.87,
+             "kwh_per_month": 24.2},
+ "config": {"prices": {"off": 9.1, "mid": 14.6, "on": 18.9}, "base_w": 6.0, "screen_w": 4.0,
+            "efficiency": 0.88, "base_source": "default", "base_measured_at": null},
+ "period": "mid"}
+```
+
+Watts, kWh and dollars. `now` is null when the sampler hasn't read anything in the last 30 s.
+`recent` is the last 24 h in quarter hours (no `wall` where nothing was recorded). The panel
+samples every 10 s and keeps each minute's average in `data/power/YYYY-MM-DD.jsonl`.
+
+`POST /api/power/config` with any of `{"off", "mid", "on"}` (¢/kWh), `base_w`, `screen_w` (W) and
+`efficiency` (0.5 to 1) returns `{"config": {...}}`.
+
 ## Pages
 
 1. **Home**: big light, service status and buttons, mic meter, mute, restart banner.
@@ -240,7 +268,8 @@ Built from `data/latency.jsonl` and `data/reports/`.
    playback and delete, each model's state and threshold slider, Retrain with live output and
    the latest report.
 6. **Stats**: charts from `/api/stats`.
-7. **Logs**: live log viewer.
+7. **Power**: hyde's electricity use and cost from `/api/power`, and the prices.
+8. **Logs**: live log viewer.
 
 ## Audio privacy
 

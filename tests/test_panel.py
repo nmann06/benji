@@ -23,7 +23,7 @@ import numpy as np
 from aiohttp.test_utils import TestClient, TestServer
 
 from benji import events, settings
-from benji.panel import hooks, reports, server
+from benji.panel import hooks, power, reports, server
 
 TOKEN = "test-token-not-a-real-one"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -55,7 +55,8 @@ class Panel(unittest.IsolatedAsyncioTestCase):
                         mock.patch.object(reports, "DATA", self.dir),
                         mock.patch.object(events, "SOCKET", self.dir / "s.sock"),
                         mock.patch.object(hooks, "RETRY_SECONDS", 0.05),
-                        mock.patch.object(server, "_run", run)):
+                        mock.patch.object(server, "_run", run),
+                        mock.patch.object(power.Sampler, "run", mock.AsyncMock())):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(events.stop)
@@ -767,6 +768,22 @@ class Reports(Panel):
         await self.ok(await self.client.delete(f"/api/reports/{rid}", headers=AUTH))
         self.assertFalse((self.dir / "reports" / rid).exists())
         await self.failed(await self.client.delete(f"/api/reports/{rid}", headers=AUTH), 404)
+
+    async def test_notes(self):
+        await self.go_live()
+        rid = (await self.press())["id"]
+        body = await self.ok(await self.post(f"/api/reports/{rid}/notes", {"text": "  the TV was on  "}))
+        self.assertEqual([n["text"] for n in body["notes"]], ["the TV was on"])
+        await self.ok(await self.post(f"/api/reports/{rid}/notes", {"text": "happened twice"}))
+        await self.failed(await self.post(f"/api/reports/{rid}/notes", {"text": "  "}), 400)
+        await self.failed(await self.post(f"/api/reports/{rid}/notes", {"text": 3}), 400)
+        await self.failed(await self.post("/api/reports/20261101-000000-misheard/notes", {"text": "x"}), 404)
+        listed = (await self.ok(await self.get("/api/reports")))["reports"][0]
+        self.assertEqual([n["text"] for n in listed["notes"]], ["the TV was on", "happened twice"])
+        body = await self.ok(await self.client.delete(f"/api/reports/{rid}/notes/0", headers=AUTH))
+        self.assertEqual([n["text"] for n in body["notes"]], ["happened twice"])
+        for n in ("5", "-1", "x"):
+            await self.failed(await self.client.delete(f"/api/reports/{rid}/notes/{n}", headers=AUTH), 404)
 
     async def test_ids_cannot_escape(self):
         outside = self.dir / "keep"

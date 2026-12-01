@@ -26,7 +26,7 @@ function roundedTop(x, y, w, hgt, r) {
 }
 
 // spec: { kind: "columns"|"stacked"|"lines", days: [{label, full}], series: [{name, slot, values}], unit, fmt, yMax }
-function chart(spec, width) {
+export function chart(spec, width) {
   const m = { l: 44, r: spec.kind === "lines" ? 104 : 12, t: 10, b: 26 };
   const H = 220;
   const W = Math.max(280, width);
@@ -107,7 +107,7 @@ function chart(spec, width) {
   return { svg, geom: { m, slot, cx, W, H, y } };
 }
 
-function attachHover(wrap, svgInfo, spec) {
+export function attachHover(wrap, svgInfo, spec) {
   const { svg, geom } = svgInfo;
   const { m, slot, cx, H, y } = geom;
   const tip = h("div", { class: "tooltip", hidden: true, role: "presentation" });
@@ -158,7 +158,7 @@ function attachHover(wrap, svgInfo, spec) {
   wrap.append(tip);
 }
 
-function legend(series) {
+export function legend(series) {
   return h("ul", { class: "legend" }, ...series.map((se) => h("li", {}, h("span", { class: `key bg-${se.slot}` }), h("span", { text: se.name }))));
 }
 

@@ -11,6 +11,7 @@ const PAGES = [
   ["improve", "Improve", () => import("./page-improve.js")],
   ["wake", "Wake word", () => import("./page-wake.js")],
   ["stats", "Stats", () => import("./page-stats.js")],
+  ["power", "Power", () => import("./page-power.js")],
   ["logs", "Logs", () => import("./page-logs.js")],
 ];
 
