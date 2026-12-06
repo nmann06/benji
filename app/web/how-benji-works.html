@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Benji works</title>
+<!-- Built from docs/how-benji-works.md by tools/flowcharts_html.py; edit that, not this. -->
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 1200px; padding: 24px; background: #0f1420; color: #dfe6f3; }
+h1 { color: #6fb3ff; } h2 { color: #6fb3ff; margin-top: 48px; border-bottom: 1px solid #2a3550; padding-bottom: 4px; }
+a { color: #8cc4ff; } a.top { font-size: 12px; font-weight: normal; margin-left: 8px; }
+code { background: #1b2336; padding: 1px 5px; border-radius: 4px; }
+.chart { background: #161d2e; border: 1px solid #2a3550; border-radius: 10px; padding: 16px; overflow-x: auto; }
+pre.mermaid { margin: 0; text-align: center; }
+</style></head><body id="top">
+<h1>How Benji works</h1>
+<p>Ten flowcharts, from the whole system down to the parts. Each box names the file that does it where that helps. Viewable on GitHub (it draws Mermaid) or in the Panel at <code>/how-benji-works.html</code>.</p>
+<ol><li><a href="#1-the-whole-system">The whole system</a></li><li><a href="#2-a-voice-turn">A voice turn</a></li><li><a href="#3-the-brain-and-its-tools">The brain and its tools</a></li><li><a href="#4-other-ways-in-discord-claude-apps-claude-code-alerts">Other ways in: Discord, Claude apps, Claude Code alerts</a></li><li><a href="#5-speaking-or-posting-notify">Speaking or posting: notify</a></li><li><a href="#6-the-proactive-loop">The proactive loop</a></li><li><a href="#7-a-day-alarm-good-morning-goodnight">A day: alarm, good morning, goodnight</a></li><li><a href="#8-bigger-jobs-project-mode-and-local-tasks">Bigger jobs: project mode and local tasks</a></li><li><a href="#9-making-benji-better-panel-learning-mode-wake-words">Making Benji better: Panel, learning mode, wake words</a></li><li><a href="#10-the-benji-window">The Benji window</a></li></ol>
+<h2 id="1-the-whole-system">1. The whole system <a class="top" href="#top">top</a></h2>
+<p>Everything Benji does runs on hyde. One process (<code>benji.service</code>) holds the voice loop, the Discord bot, the MCP server and the background checks; they all share one brain and one set of tools.</p>
+<div class="chart"><pre class="mermaid">flowchart TB
+  subgraph YOU[&quot;You&quot;]
+    direction LR
+    mic[&quot;Your voice&lt;br/&gt;(Brio webcam mic)&quot;]
+    dc[&quot;Discord&lt;br/&gt;DMs and the benji channel&quot;]
+    apps[&quot;Claude apps&lt;br/&gt;claude.ai, phone, Claude Code&quot;]
+    browser[&quot;Panel in a browser&lt;br/&gt;(over Tailscale)&quot;]
+    term[&quot;benji command&lt;br/&gt;(hyde, or Windows over ssh)&quot;]
+  end
+
+  subgraph HYDE[&quot;hyde&quot;]
+    subgraph MAIN[&quot;benji.service: one Python process (main.py)&quot;]
+      voice[&quot;Voice loop&lt;br/&gt;voice.py&quot;]
+      bot[&quot;Discord bot&lt;br/&gt;discord_bot.py&quot;]
+      mcp[&quot;MCP server :8766&lt;br/&gt;mcp_server.py&quot;]
+      local[&quot;Local handlers, no AI&lt;br/&gt;alarms, eyesight, lights,&lt;br/&gt;DND, goodnight / morning&quot;]
+      brain[&quot;Brain&lt;br/&gt;llm.py&quot;]
+      tools[&quot;Tools&lt;br/&gt;benji/tools/&quot;]
+      pro[&quot;Proactive loop&lt;br/&gt;reminders, intake, briefing&quot;]
+      alerts[&quot;Alerts socket&lt;br/&gt;alerts.py&quot;]
+      notify[&quot;notify.py&lt;br/&gt;speak or post&quot;]
+    end
+    panel[&quot;benji-panel.service&lt;br/&gt;web app :8767&quot;]
+    wrapper[&quot;Benji window&lt;br/&gt;~/benji-wrapper&quot;]
+    solo[&quot;soloist.service&lt;br/&gt;Spotify device &#x27;Benji&#x27;&quot;]
+  end
+
+  speaker[&quot;Speaker&quot;]
+
+  subgraph NET[&quot;Online&quot;]
+    direction LR
+    api[&quot;Anthropic API&lt;br/&gt;(Haiku, pay per use)&quot;]
+    svc[&quot;Calendar, Gmail, Zoho, OnQ,&lt;br/&gt;Trello, Drive, OneDrive,&lt;br/&gt;Spotify, Kasa, weather&quot;]
+    plan[&quot;Claude Pro plan&lt;br/&gt;(Claude Code)&quot;]
+  end
+
+  mic --&gt; voice
+  dc --&gt; bot
+  apps -- &quot;Tailscale Funnel&quot; --&gt; mcp
+  browser --&gt; panel
+  term --&gt; wrapper
+
+  voice --&gt; local
+  bot --&gt; local
+  voice --&gt; brain
+  bot --&gt; brain
+  mcp --&gt; brain
+  brain --&gt; tools
+  pro --&gt; tools
+  brain &lt;--&gt; api
+  tools &lt;--&gt; svc
+
+  wrapper &lt;--&gt; plan
+  wrapper -- &quot;Claude Code hooks&quot; --&gt; alerts
+  local --&gt; notify
+  pro --&gt; notify
+  alerts --&gt; notify
+  notify -- &quot;posts through&quot; --&gt; bot
+  voice -- &quot;speaks&quot; --&gt; speaker
+  notify -- &quot;speaks&quot; --&gt; speaker
+  solo -- &quot;music&quot; --&gt; speaker
+  panel -. &quot;status, settings, logs&quot; .-&gt; MAIN</pre></div>
+<h2 id="2-a-voice-turn">2. A voice turn <a class="top" href="#top">top</a></h2>
+<p>From &quot;Hey Benji&quot; to the answer, and the five-second follow-up after it. About 1.4-1.8 s from you going quiet to Benji&#x27;s voice for a plain question, 2.5-3 s with a tool.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  idle([&quot;Listening to the mic in 80 ms blocks&quot;]) --&gt; wake{&quot;Wake word?&lt;br/&gt;openWakeWord: hey_benji, benji, hey_jarvis&lt;br/&gt;(wakeword.py)&quot;}
+  wake -- no --&gt; idle
+  wake -- yes --&gt; chime[&quot;Chime&lt;br/&gt;Spotify ducks to 20%&lt;br/&gt;Claude cache pre-warmed while you talk&quot;]
+  chime --&gt; rec[&quot;Record what you say&lt;br/&gt;Silero VAD finds speech (audio.py)&quot;]
+  rec --&gt; pause{&quot;Pause: does it sound finished?&lt;br/&gt;ends in . ? or !&quot;}
+  pause -- yes --&gt; short[&quot;End after 0.5 s quiet&quot;]
+  pause -- no --&gt; long[&quot;End after 0.8 s quiet&quot;]
+  rec -. &quot;0.24 s into any pause&quot; .-&gt; stt
+  short --&gt; stt[&quot;Whisper large-v3-turbo on the GPU&lt;br/&gt;plus transcript fixes (stt.py)&quot;]
+  long --&gt; stt
+  stt --&gt; route{&quot;Can it be answered&lt;br/&gt;without Claude?&quot;}
+
+  route -- &quot;stop, cancel, never mind&quot; --&gt; quiet[&quot;Stop and say nothing&quot;]
+  route -- &quot;problem report&lt;br/&gt;(&#x27;false wake&#x27;)&quot; --&gt; report[&quot;Save report with audio&lt;br/&gt;&#x27;Noted.&#x27;&quot;]
+  route -- &quot;alarm, eyesight,&lt;br/&gt;lights, DND, time&quot; --&gt; localr[&quot;Local reply&lt;br/&gt;alarms.py, eyesight.py, kasa.py, dnd.py&quot;]
+  route -- &quot;say that again&quot; --&gt; repeat[&quot;Replay last reply&quot;]
+  route -- &quot;goodnight / good morning&quot; --&gt; routine[&quot;Routine&lt;br/&gt;routines.py (chart 7)&quot;]
+  route -- &quot;yes to &#x27;Local task, sir?&#x27;&quot; --&gt; lt[&quot;Local task (chart 8)&quot;]
+  route -- &quot;end project&quot; --&gt; endp[&quot;Close the project&quot;]
+  route -- &quot;anything else&quot; --&gt; brain[&quot;Brain: Claude with tools&lt;br/&gt;(chart 3)&quot;]
+
+  brain --&gt; sent[&quot;Reply streamed sentence by sentence&quot;]
+  sent --&gt; tts[&quot;Piper TTS, British voice&lt;br/&gt;Chinese words in a Mandarin voice (tts.py)&quot;]
+  localr --&gt; tts
+  repeat --&gt; tts
+  tts --&gt; out[&quot;Speaker&quot;]
+  out -. &quot;while speaking&quot; .-&gt; barge{&quot;You say &#x27;stop&#x27;?&lt;br/&gt;Vosk listens, echo-cancel&lt;br/&gt;keeps Benji&#x27;s own voice out&quot;}
+  barge -- yes --&gt; cut[&quot;Cut off&quot;]
+  out --&gt; fu{&quot;Speech in the&lt;br/&gt;5 s follow-up window?&quot;}
+  cut --&gt; fu
+  fu -- yes --&gt; rec
+  fu -- no --&gt; done[&quot;Falling chime&lt;br/&gt;music back up&lt;br/&gt;latency logged (latency.py)&quot;]
+  done --&gt; idle</pre></div>
+<h2 id="3-the-brain-and-its-tools">3. The brain and its tools <a class="top" href="#top">top</a></h2>
+<p>Every channel (voice, Discord, Claude apps, the terminal) asks the same <code>Brain</code>. Claude decides which tools to call; Benji runs them and hands back the results until Claude has its answer.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  in[&quot;Your words + which channel&lt;br/&gt;(voice, Discord, MCP, terminal)&quot;] --&gt; build[&quot;Build the request (llm.py)&quot;]
+  sys[&quot;System prompt and tool list&lt;br/&gt;(cached, never change)&quot;] --&gt; build
+  lessons[&quot;Lessons from learning mode&lt;br/&gt;data/lessons.json&quot;] --&gt; build
+  hist[&quot;Conversation so far&lt;br/&gt;(up to HISTORY_CHARS)&quot;] --&gt; build
+  now[&quot;Time and date&quot;] --&gt; build
+  build --&gt; race[&quot;Sent twice at once (CLAUDE_RACE)&lt;br/&gt;use whichever starts first&quot;]
+  race --&gt; claude[&quot;Claude Haiku&lt;br/&gt;Anthropic API&quot;]
+  claude --&gt; stop{&quot;Does Claude&lt;br/&gt;want tools?&quot;}
+  stop -- &quot;yes&quot; --&gt; run[&quot;Run the tools&lt;br/&gt;different services in parallel&quot;]
+  run --&gt; reg
+
+  subgraph reg[&quot;Tool registry: @tool functions in benji/tools/&quot;]
+    direction LR
+    school[&quot;School&lt;br/&gt;OnQ, Smith Learning,&lt;br/&gt;syllabus scan&quot;]
+    cal[&quot;Plans&lt;br/&gt;iCloud calendar, Trello,&lt;br/&gt;timers, tests&quot;]
+    mail[&quot;Mail&lt;br/&gt;Gmail, Zoho&lt;br/&gt;(drafts only)&quot;]
+    files[&quot;Notes and files&lt;br/&gt;Drive notes, OneDrive,&lt;br/&gt;job sheet&quot;]
+    home[&quot;Home&lt;br/&gt;Kasa lights, Spotify,&lt;br/&gt;volume, weather, status&quot;]
+    self[&quot;Benji itself&lt;br/&gt;projects, local task,&lt;br/&gt;DND, habit tracker&quot;]
+    priv[&quot;private/ extras&lt;br/&gt;(gitignored)&quot;]
+  end
+
+  reg --&gt; results[&quot;Results back to Claude&quot;]
+  results --&gt; claude
+  stop -- &quot;no: final text&quot; --&gt; post[&quot;Tidy up&lt;br/&gt;(pinyin removed when spoken)&quot;]
+  post --&gt; reply[&quot;Reply to the channel it came from&quot;]
+  post --&gt; log[(&quot;data/exchanges.jsonl&lt;br/&gt;for learning mode&quot;)]</pre></div>
+<h2 id="4-other-ways-in-discord-claude-apps-claude-code-alerts">4. Other ways in: Discord, Claude apps, Claude Code alerts <a class="top" href="#top">top</a></h2>
+<div class="chart"><pre class="mermaid">flowchart TD
+  subgraph DISCORD[&quot;Discord&quot;]
+    msg[&quot;DM, @mention, reply,&lt;br/&gt;or the benji channel&quot;] --&gt; owner{&quot;From the owner?&quot;}
+    owner -- no --&gt; ignore[&quot;Ignored&quot;]
+    owner -- yes --&gt; dlocal{&quot;Alarm, eyesight,&lt;br/&gt;DND, routine, /local?&quot;}
+    dlocal -- yes --&gt; dl[&quot;Local handler&quot;]
+    dlocal -- no --&gt; db[&quot;Brain (chart 3)&quot;]
+    dl --&gt; dreply[&quot;Reply in Discord&quot;]
+    db --&gt; dreply
+  end</pre></div>
+<div class="chart"><pre class="mermaid">flowchart TD
+  subgraph MCP[&quot;Claude apps (claude.ai, phone, Claude Code)&quot;]
+    app[&quot;A Claude chat with the&lt;br/&gt;Benji connector on&quot;] --&gt; funnel[&quot;Tailscale Funnel&lt;br/&gt;https://hyde.../mcp/secret&quot;]
+    funnel --&gt; server[&quot;mcp_server.py :8766&quot;]
+    server --&gt; direct[&quot;Benji tools directly&lt;br/&gt;(free: no Benji Claude call)&quot;]
+    server --&gt; ask[&quot;ask_benji&lt;br/&gt;Benji&#x27;s own Claude answers&quot;]
+    server --&gt; tell[&quot;tell_owner&quot;]
+    ask --&gt; mb[&quot;Brain (chart 3)&quot;]
+    tell --&gt; n1[&quot;notify (chart 5)&quot;]
+  end</pre></div>
+<div class="chart"><pre class="mermaid">flowchart TD
+  subgraph CC[&quot;Claude Code sessions on hyde&quot;]
+    ev[&quot;Stop, permission prompt,&lt;br/&gt;question, plan&quot;] --&gt; hook[&quot;deploy/claude-hook.py&quot;]
+    hook --&gt; sock[&quot;benji.sock (alerts.py)&quot;]
+    sock --&gt; age{&quot;Over 30 s since your&lt;br/&gt;last message there?&quot;}
+    age -- no --&gt; skip[&quot;Not said&lt;br/&gt;(you&#x27;re probably watching)&quot;]
+    age -- yes --&gt; line[&quot;&#x27;I&#x27;m finished in benji.&#x27;&lt;br/&gt;or the window&#x27;s own say line&quot;]
+    line --&gt; n2[&quot;notify (chart 5)&quot;]
+  end</pre></div>
+<h2 id="5-speaking-or-posting-notify">5. Speaking or posting: notify <a class="top" href="#top">top</a></h2>
+<p>Alerts Benji starts by itself (timers, Claude Code alerts, reminders, project updates) all go through <code>notify.py</code>, which decides whether you hear them or read them.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  a[&quot;An alert&lt;br/&gt;timer, reminder, &#x27;I&#x27;m finished in ...&#x27;,&lt;br/&gt;tell_owner, project update&quot;] --&gt; dnd{&quot;Do not disturb on?&lt;br/&gt;data/dnd.json&quot;}
+  dnd -- yes --&gt; post1[&quot;Posted in Discord with a muted bell&quot;]
+  dnd -- no --&gt; where{&quot;Where should it go?&lt;br/&gt;(set where it came from)&quot;}
+  where -- &quot;Discord only&lt;br/&gt;(briefing text, intake, job drafts)&quot; --&gt; post2[&quot;Posted in Discord&quot;]
+  where -- &quot;voice&quot; --&gt; busy{&quot;In a conversation?&quot;}
+  busy -- yes --&gt; waitc[&quot;Waits for it to end&quot;] --&gt; speak
+  busy -- no --&gt; speak[&quot;Spoken aloud&quot;]
+  where -- &quot;voice is off&quot; --&gt; post3[&quot;Posted in Discord instead&quot;]
+  alarm[&quot;Alarms&quot;] --&gt; ring[&quot;Always ring, even in DND&quot;]</pre></div>
+<h2 id="6-the-proactive-loop">6. The proactive loop <a class="top" href="#top">top</a></h2>
+<p><code>proactive.py</code> runs once a minute after the Discord bot connects. Each check has its own interval and remembers what it already sent in <code>data/proactive.json</code>, so nothing repeats.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  start([&quot;Every minute, once the Discord bot is connected&quot;]) --&gt; due{&quot;Which checks&lt;br/&gt;are due?&quot;}
+  due --&gt; m1[&quot;Every minute&lt;br/&gt;delayed projects, briefing time, power,&lt;br/&gt;OnQ last-minute alerts, habit tracker&quot;]
+  due --&gt; m5[&quot;Every 5 min&lt;br/&gt;calendar reminders, Trello todos&quot;]
+  due --&gt; m10[&quot;Every 10 min&lt;br/&gt;OnQ due work, email, job emails&quot;]
+  due --&gt; m20[&quot;Every 20 min&lt;br/&gt;intake&quot;]
+  due --&gt; h6[&quot;Every 6 h&lt;br/&gt;syllabus scan, Soloist expiry&quot;]
+  m1 --&gt; new{&quot;Anything new?&lt;br/&gt;(against data/proactive.json)&quot;}
+  m5 --&gt; new
+  m10 --&gt; new
+  m20 --&gt; new
+  h6 --&gt; new
+  new -- no --&gt; start
+  new -- &quot;reminder or alert&quot; --&gt; r1[&quot;notify (chart 5)&quot;]
+  new -- &quot;intake&quot; --&gt; r2[&quot;Claude reads new OnQ work, announcements,&lt;br/&gt;email and texts: adds Trello cards and&lt;br/&gt;calendar events, moves done cards to Done&quot;]
+  new -- &quot;job email&quot; --&gt; r3[&quot;Claude writes a reply,&lt;br/&gt;saved in Zoho Drafts, never sent&quot;]
+  new -- &quot;new course&quot; --&gt; r4[&quot;Claude reads the syllabus:&lt;br/&gt;graded work to Trello,&lt;br/&gt;tests to the Midterms calendar&quot;]
+  r2 --&gt; post[&quot;Posted in Discord&quot;]
+  r3 --&gt; post
+  r4 --&gt; post</pre></div>
+<h2 id="7-a-day-alarm-good-morning-goodnight">7. A day: alarm, good morning, goodnight <a class="top" href="#top">top</a></h2>
+<p>Alarms never go through Claude: regexes catch them first, so an alarm can&#x27;t be &quot;set&quot; by mistake.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  set[&quot;&#x27;Set an alarm for 7:30&#x27;&lt;br/&gt;(voice or Discord)&quot;] --&gt; parse[&quot;alarms.py regexes&lt;br/&gt;(before Claude sees it)&quot;]
+  parse --&gt; heads{&quot;Less than 30 min before&lt;br/&gt;the day&#x27;s first event?&quot;}
+  heads -- yes --&gt; warn[&quot;Heads-up added to the reply&quot;]
+  heads -- no --&gt; saved
+  warn --&gt; saved[(&quot;data/alarms.json&quot;)]
+  saved --&gt; prewarm[&quot;90 min before: tiny Claude Code&lt;br/&gt;prompt starts the 5-hour plan window&lt;br/&gt;(prewarm.py)&quot;]
+  saved --&gt; brief[&quot;15 min before (or 7:45):&lt;br/&gt;briefing built, posted in Discord,&lt;br/&gt;spoken version kept&quot;]
+  prewarm --&gt; ring
+  brief --&gt; ring[&quot;Alarm rings&lt;br/&gt;10% to full volume over 15 min&quot;]
+  ring --&gt; listen{&quot;You say stop, I&#x27;m up,&lt;br/&gt;or snooze? (no wake word:&lt;br/&gt;Vosk hears, Whisper confirms)&quot;}
+  listen -- snooze --&gt; snooze[&quot;Rings again in 9 min&quot;] --&gt; ring
+  listen -- &quot;nothing for 15 min&quot; --&gt; missed[&quot;Posted in Discord:&lt;br/&gt;nobody turned it off&quot;]
+  listen -- stop --&gt; gm
+
+  gm[&quot;Good morning (routines.py)&lt;br/&gt;also: &#x27;Hey Benji, good morning&#x27;&quot;] --&gt; gm1[&quot;DND off, lights on one by one&quot;]
+  gm1 --&gt; gm2[&quot;Time, then the briefing: weather and&lt;br/&gt;what to wear, first class, labs,&lt;br/&gt;tests this week, work due, email&quot;]
+
+  night[&quot;&#x27;Hey Benji, goodnight&#x27;&quot;] --&gt; due{&quot;OnQ work due before 4 am&lt;br/&gt;and not handed in?&quot;}
+  due -- yes --&gt; nag[&quot;Only says so: lights stay on.&lt;br/&gt;Say goodnight again to turn in.&quot;]
+  due -- no --&gt; n1[&quot;Lights off&quot;]
+  n1 --&gt; n2[&quot;Says when the alarm is&lt;br/&gt;(or tomorrow&#x27;s first event if none)&quot;]
+  n2 --&gt; n3[&quot;DND on until morning&quot;]</pre></div>
+<h2 id="8-bigger-jobs-project-mode-and-local-tasks">8. Bigger jobs: project mode and local tasks <a class="top" href="#top">top</a></h2>
+<p>Both run Claude Code on the Pro plan, never the API.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  subgraph PROJ[&quot;Project mode (project.py)&quot;]
+    np[&quot;&#x27;Benji, new project&#x27;&quot;] --&gt; name[&quot;&#x27;What are you working on?&#x27;&lt;br/&gt;OneDrive folder made&quot;]
+    name --&gt; how[&quot;&#x27;How shall I start?&#x27;&quot;]
+    how --&gt; run[&quot;claude -p in data/projects/name&lt;br/&gt;web + Benji tools over MCP,&lt;br/&gt;no shell, OneDrive add-only&quot;]
+    run --&gt; say[&quot;Only lines in say tags are spoken:&lt;br/&gt;start, ~1/min updates, summary&quot;]
+    run --&gt; thread[&quot;Everything in a Discord thread&quot;]
+    say --&gt; open{&quot;Project still open?&quot;}
+    open -- &quot;question about the work&quot; --&gt; run
+    open -- &quot;anything else&quot; --&gt; benji[&quot;Benji answers itself&quot;]
+    open -- &quot;&#x27;end project&#x27;&quot; --&gt; closed[&quot;Closed&quot;]
+
+    later[&quot;&#x27;Start a project at 3am: ...&#x27;&quot;] --&gt; sched[(&quot;data/scheduled-projects.json&quot;)]
+    sched --&gt; loop[&quot;Proactive loop starts it on time&lt;br/&gt;Discord only, works without asking&quot;]
+    loop --&gt; news[&quot;Told at your next voice turn&lt;br/&gt;or at good morning&quot;]
+  end</pre></div>
+<div class="chart"><pre class="mermaid">flowchart TD
+  subgraph LOCAL[&quot;Local task (local_task.py)&quot;]
+    ask[&quot;You ask for real work&lt;br/&gt;(homework, a report, code)&quot;] --&gt; offer[&quot;&#x27;Local task, sir?&#x27;&quot;]
+    offer -- yes --&gt; win[&quot;Benji window opens on hyde&#x27;s screen&lt;br/&gt;(tmux if nobody is logged in)&quot;]
+    direct[&quot;&#x27;Local task: ...&#x27; or /local&quot;] --&gt; win
+    win --&gt; auto[&quot;Auto mode, unattended:&lt;br/&gt;no questions, unanswered prompts refused&quot;]
+    auto --&gt; fin[&quot;&#x27;The ... local task is finished.&#x27;&lt;br/&gt;through the Claude Code alerts&quot;]
+    win -. &quot;type in it&quot; .-&gt; take[&quot;You take over&quot;]
+  end</pre></div>
+<h2 id="9-making-benji-better-panel-learning-mode-wake-words">9. Making Benji better: Panel, learning mode, wake words <a class="top" href="#top">top</a></h2>
+<p>The Panel (<code>benji-panel.service</code>, port 8767, token login) has pages for Home (status and a live light), Setup (connect each service), Settings (<code>.env</code>), Improve (reports), Logs, Stats, Power and Wake word. It hears from the voice process over an events socket.</p>
+<p>Wake words:</p>
+<div class="chart"><pre class="mermaid">flowchart LR
+  rec[&quot;Wake word page:&lt;br/&gt;press Record, say the phrase&quot;] --&gt; clips[(&quot;data/wake-clips/phrase/&quot;)]
+  clips --&gt; retrain[&quot;Retrain button:&lt;br/&gt;~/benji-wakeword/retrain&quot;]
+  retrain --&gt; models[(&quot;models/wakeword/*.onnx&lt;br/&gt;thresholds.json&quot;)]
+  slider[&quot;Threshold slider&quot;] --&gt; models
+  models -- &quot;picked up within seconds,&lt;br/&gt;no restart&quot; --&gt; voice[&quot;Voice loop&quot;]</pre></div>
+<p>Reports:</p>
+<div class="chart"><pre class="mermaid">flowchart LR
+  said[&quot;&#x27;Hey Benji, false wake&#x27;&lt;br/&gt;or a report button&quot;] --&gt; save[&quot;Report saved with the&lt;br/&gt;last 30 s of mic audio&quot;]
+  save --&gt; improve[&quot;Improve page:&lt;br/&gt;listen, see a suggested change&quot;]
+  improve -- &quot;you press Apply&quot; --&gt; env[(&quot;.env setting&quot;)]
+  env --&gt; restart[&quot;Restart benji to apply&quot;]</pre></div>
+<p>Learning mode (<code>python -m benji.learn</code>):</p>
+<div class="chart"><pre class="mermaid">flowchart LR
+  ex[(&quot;data/exchanges.jsonl&lt;br/&gt;every reply&quot;)] --&gt; fb[&quot;You type the reply you wanted&lt;br/&gt;or a note (&#x27;too long&#x27;)&quot;]
+  fb --&gt; lesson[&quot;Claude turns it into&lt;br/&gt;a one-line lesson&quot;]
+  lesson --&gt; les[(&quot;data/lessons.json&quot;)]
+  les --&gt; brain[&quot;Brain&#x27;s system prompt,&lt;br/&gt;from the next reply on&quot;]</pre></div>
+<h2 id="10-the-benji-window">10. The Benji window <a class="top" href="#top">top</a></h2>
+<p>The <code>benji</code> command: real Claude Code (headless) with Benji&#x27;s screen and persona on top.</p>
+<div class="chart"><pre class="mermaid">flowchart TD
+  cmd[&quot;benji (on hyde, or from Windows over ssh)&quot;] --&gt; tmux[&quot;Own tmux session over ssh&lt;br/&gt;(/tmux detaches, benji attach returns)&quot;]
+  tmux --&gt; app[&quot;Textual app (benji_code/app.py)&quot;]
+  app &lt;-- &quot;stream-json both ways&quot; --&gt; cc[&quot;claude -p&lt;br/&gt;on the Pro login&quot;]
+  cc --&gt; tools[&quot;Claude Code&#x27;s own tools, MCP servers&lt;br/&gt;(Benji included), skills, hooks&quot;]
+  app --&gt; draw[&quot;Draws replies, diffs, dialogs,&lt;br/&gt;plan usage in the footer&quot;]
+
+  app --&gt; mgr{&quot;/manager on?&quot;}
+  mgr -- yes --&gt; coord[&quot;Coordinator&quot;]
+  coord --&gt; t1[&quot;Worker thread&quot;]
+  coord --&gt; t2[&quot;Worker thread&quot;]
+  coord --&gt; t3[&quot;...&quot;]
+  t1 --&gt; cc2[&quot;each its own claude -p&quot;]
+
+  app --&gt; limits[&quot;/budget and /stop-at&lt;br/&gt;stop everything at a share&lt;br/&gt;of the 5-hour window&quot;]
+  cc --&gt; hk[&quot;Hooks on finish / need you&quot;] --&gt; alerts[&quot;Benji says it aloud&lt;br/&gt;(chart 4)&quot;]
+  cc --&gt; sayl[&quot;mcp__window__say&lt;br/&gt;picks the spoken line&quot;] --&gt; alerts
+
+  reboot[&quot;nightly-reboot.timer&lt;br/&gt;3-5 am, only when idle&quot;] --&gt; saveWin[&quot;Saves open windows&quot;]
+  saveWin --&gt; reopen[&quot;benji-reopen.service&lt;br/&gt;reopens them after boot&quot;]</pre></div>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({ startOnLoad: false, theme: "dark", flowchart: { htmlLabels: true, curve: "basis" },
+  themeVariables: { primaryColor: "#1f3a5f", primaryBorderColor: "#6fb3ff", lineColor: "#8aa4c8", clusterBkg: "#18233a", mainBkg: "#1f3a5f", nodeBorder: "#6fb3ff", nodeTextColor: "#e8eefc" } });
+await mermaid.run();
+document.body.dataset.rendered = "1";
+</script>
+</body></html>
