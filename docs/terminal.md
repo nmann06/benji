@@ -10,9 +10,12 @@
 
 With nothing after it (or with the window's options: `-c`, `-r` to pick a conversation,
 `--model`, `--plain`, `--colour red`, `--compact`, `-p "first prompt"`, `--help`), `benji` opens the Benji window: Claude
-Code with a screen of its own, answering as Benji, in auto mode. It opens in the current folder
-(on the Windows laptop, once step 3 below is done; `benji --hyde` opens it in your home folder
-on hyde). See "The Benji window" in the README.
+Code with a screen of its own, answering as Benji, in auto mode. It opens in the current folder.
+On the Windows laptop, from your home folder (where a new terminal starts) it opens on hyde over
+ssh, in your home folder there; from any other folder it runs on the laptop, in that folder (once
+step 3 below is done). `benji --hyde` and `benji --here` pick one wherever you are, and
+`benji attach` gets back to a window on hyde detached with /tmux. See "The Benji window" in the
+README.
 
 Anything else is a question: the reply is printed, and `-a` also has Benji say it out loud (on
 hyde's speakers), as a short spoken reply. Questions go to the running Benji service
@@ -60,10 +63,11 @@ gets back to it; with several detached it lists them (folder, when started) to p
        benji --update
 
    That copies the window from hyde into `%LOCALAPPDATA%\Benji` and gives it its own Python
-   environment. Afterwards `benji` (and `-c`, `-r`, ...) runs it on this laptop, on this laptop's
-   files and Claude Code, with no Tailscale needed; the Benji MCP tools come along with your
-   claude.ai account. `benji --hyde` still opens it on hyde over ssh, and `benji --update` again
-   picks up changes made to the window on hyde.
+   environment. Afterwards `benji` (and `-c`, `-r`, ...) from any folder but your home folder runs
+   it on this laptop, on that folder's files and this laptop's Claude Code, with no Tailscale
+   needed; the Benji MCP tools come along with your claude.ai account. From the home folder it
+   opens on hyde over ssh (`benji --here` runs it on the laptop anyway), and `benji --update`
+   again picks up changes made to the window on hyde.
 
    Set up before the window existed, or before Jarvis was renamed Benji? Run the
    `ssh ... | Add-Content $PROFILE` line and `. $PROFILE` again: the new `benji` replaces the old

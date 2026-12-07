@@ -9,13 +9,14 @@ hyde straight away.
 """
 
 import asyncio
+import functools
 import logging
 import re
 
 import discord
 
 from benji import alarms, config, extras, eyesight, llm, local_task, notify, project, routines
-from benji.tools import dnd
+from benji.tools import dnd, tracker
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +144,19 @@ class BenjiBot(discord.Client):
                 or getattr(message.channel, "name", None) in _names(config.DISCORD_CHANNEL)
                 or (isinstance(replied_to, discord.Message) and replied_to.author == self.user))
 
+    def _replied_to(self, message):
+        """A note for Claude when the owner used Discord's reply on one of Benji's messages (a
+        reminder, an alert...), so "why did you send this?" knows what "this" is; else None."""
+        replied = message.reference and message.reference.resolved
+        if not isinstance(replied, discord.Message) or replied.author != self.user:
+            return None
+        text = replied.content.replace(self.owner.mention, "").strip() if self.owner else replied.content
+        if not text:
+            return None
+        when = replied.created_at.astimezone().strftime("%a %b %d %H:%M")
+        return (f"The owner is replying to this message you posted in Discord ({when}); \"this\" "
+                f"or \"that\" means it:\n{text[:3000]}")
+
     async def on_message(self, message):
         if message.author.id != config.DISCORD_OWNER_ID:
             return
@@ -153,6 +167,7 @@ class BenjiBot(discord.Client):
             if reply:
                 log.info("discord benji (extras reply): %s", reply)
                 await message.channel.send(reply)
+                self.brain.remember(message.content.strip(), reply)
                 return
         p = project.by_thread(message.channel.id)
         if p is None and not self._addressed(message):
@@ -174,29 +189,49 @@ class BenjiBot(discord.Client):
             reply = await loop.run_in_executor(None, dnd.set_dnd, on)
             log.info("discord benji (do not disturb, local): %s", reply)
             await message.channel.send(reply)
+            self.brain.remember(text, reply)
             return
         if (routine := routines.request(text)) is not None:  # goodnight, good morning
             reply = await loop.run_in_executor(None, routines.written, routine)
             log.info("discord benji (%s routine, local): %s", routine, reply)
             await message.channel.send(reply)
+            self.brain.remember(text, reply)
             return
         if (reply := await loop.run_in_executor(None, eyesight.local_reply, text, "discord")):
             log.info("discord benji (eyesight, local): %s", reply)
             await message.channel.send(reply)
+            self.brain.remember(text, reply)
             return
         # Alarms are handled without Claude (benji.alarms), as by voice.
         if (reply := await loop.run_in_executor(None, alarms.local_reply, text, "discord")):
             log.info("discord benji (alarm, local): %s", reply)
             await message.channel.send(reply)
+            self.brain.remember(text, reply)
             await loop.run_in_executor(None, alarms.after_reply)
+            return
+        if (reply := await loop.run_in_executor(None, tracker.local_reply, text)):  # "I made my bed"
+            log.info("discord benji (habits, local): %s", reply)
+            await message.channel.send(reply)
+            self.brain.remember(text, reply)
             return
         async with message.channel.typing():
             # Brain.ask blocks (network + tools), so run it off the event loop.
-            reply = await asyncio.get_running_loop().run_in_executor(None, self.brain.ask, text)
+            reply = await asyncio.get_running_loop().run_in_executor(
+                None, functools.partial(self.brain.ask, text, context=self._replied_to(message)))
         log.info("discord benji: %s", reply)
         for part in _chunks(reply):
             await message.channel.send(part)
 
 
+_bot = None  # the running bot, for connected()
+
+
+def connected():
+    """Whether the bot is logged in to Discord right now (benji.health's heartbeat)."""
+    return _bot is not None and _bot.is_ready() and not _bot.is_closed()
+
+
 def run():
-    BenjiBot().run(config.DISCORD_TOKEN, log_handler=None)  # log through our own logging setup
+    global _bot
+    _bot = BenjiBot()
+    _bot.run(config.DISCORD_TOKEN, log_handler=None)  # log through our own logging setup

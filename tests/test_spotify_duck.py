@@ -111,6 +111,29 @@ class RemoteDuck(unittest.TestCase):
         self.assertEqual(player.puts, [("pause", "dev1")])
         self.assertFalse(self.file.exists())
 
+    def test_paused_iphone_that_dropped_out_as_active_device_is_resumed(self):
+        for gone in ({}, {"is_playing": False, "device": {"id": "laptop", "name": "hyde"}}):
+            player = self.player(name="iPhone", supports_volume=False)
+            spotify._remote_duck(True)
+            player.state = gone  # paused for more than ~5 s: no player, or another idle device
+            spotify._remote_duck(False)
+            self.assertEqual(player.puts, [("pause", "dev1"), ("play", "dev1")], gone)
+            self.assertFalse(self.file.exists())
+
+    def test_failed_resume_is_not_retried_later(self):
+        player = self.player(name="iPhone", supports_volume=False)
+        spotify._remote_duck(True)
+        player.state = {}
+
+        def play_fails(method, path, **kwargs):
+            if path == "/me/player/play":
+                raise RuntimeError("Spotify: Device not found")
+            return player(method, path, **kwargs)
+
+        with mock.patch.object(spotify, "_call", play_fails):
+            spotify._remote_duck_quietly(False)
+        self.assertFalse(self.file.exists())
+
     def test_asking_benji_to_pause_keeps_it_paused(self):
         player = self.player(name="iPhone", supports_volume=False)
         spotify._remote_duck(True)

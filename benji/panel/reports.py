@@ -159,7 +159,7 @@ def _last_turn(now):
 
 def _recent_turns(now):
     """The voice turns before the report, oldest first: what was heard and what Benji said."""
-    keys = ("time", "heard", "reply", "outcome")
+    keys = ("time", "heard", "reply", "outcome", "audio_s")  # audio_s: finding it in the audio
     turns = [{**{k: row.get(k) for k in keys}, "age_s": _age(row.get("time"), now)}
              for row in _last_lines(DATA / "latency.jsonl", RECENT_TURNS)]
     return [t for t in reversed(turns)
@@ -468,6 +468,30 @@ def set_status(report_id, status):
     if report is None:
         return None
     report["status"] = status
+    _write(_path(report_id), report)
+    return report
+
+
+def add_note(report_id, text):
+    """Add a note to a saved report (the owner's, after the press); None if no such report."""
+    report = load(report_id)
+    if report is None:
+        return None
+    report.setdefault("notes", []).append({"t": time.time(), "text": mask(text)})
+    _write(_path(report_id), report)
+    return report
+
+
+def delete_note(report_id, index):
+    """Remove a report's index-th added note. None if no such report; IndexError if no such note."""
+    report = load(report_id)
+    if report is None:
+        return None
+    notes = report.get("notes") or []
+    if not 0 <= index < len(notes):
+        raise IndexError("There's no such note.")
+    del notes[index]
+    report["notes"] = notes
     _write(_path(report_id), report)
     return report
 

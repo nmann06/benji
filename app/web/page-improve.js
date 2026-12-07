@@ -2,6 +2,8 @@ import { h, clear, toast, errText, icon, timeAgo, clock, confirmDialog } from ".
 import { get, post, del } from "./api.js";
 import { needRestart } from "./store.js";
 import { serviceAction } from "./service.js";
+import { wakeTuning } from "./wake-tuning.js";
+import { correctionBlock, fixesSection } from "./stt-fix.js";
 
 export const KINDS = [
   ["stopped_unprompted", "Benji stopped without me saying stop"],
@@ -25,6 +27,7 @@ export function mount(root, { store }) {
   const list = h("div", { class: "report-list" });
   const live = h("div", { class: "visually-hidden", "aria-live": "polite" });
   const liveNote = h("p", { class: "muted small", id: "hooks-line" });
+  const tuning = wakeTuning();
 
   const grid = h("div", { class: "report-buttons" });
   for (const [kind, label] of KINDS) {
@@ -37,7 +40,7 @@ export function mount(root, { store }) {
     h("p", { class: "lede", text: "When Benji gets something wrong, press the matching button right away, even mid-conversation. The press saves the last 30 seconds of audio and what Benji was doing; nothing else is recorded." }),
     grid,
     h("div", { class: "note-row" }, h("label", { for: "report-note", text: "Note for the next report (optional)" }), note),
-    liveNote, live,
+    liveNote, live, tuning.section,
     h("h2", { class: "section-title", text: "Reports" }), list);
 
   const NO_AUDIO = {
@@ -84,12 +87,15 @@ export function mount(root, { store }) {
       h("h3", { text: KIND_LABEL[r.kind] || r.kind }),
       h("span", { class: "muted", title: clock(r.t), text: timeAgo(r.t) }), chip));
     if (r.note) card.append(h("p", { class: "report-note", text: `“${r.note}”` }));
+    card.append(notesBlock(r));
 
     if (r.has_audio) {
       card.append(h("audio", { controls: true, preload: "none", src: `api/reports/${encodeURIComponent(r.id)}/audio`, "aria-label": `Audio for report: ${KIND_LABEL[r.kind] || r.kind}` }));
     } else {
       card.append(h("p", { class: "muted small", text: "No audio: the voice hooks weren't live when this was pressed." }));
     }
+    const cuts = tuning.cutsFor(r);
+    if (cuts) card.append(cuts);
 
     if (r.suggestion) {
       const sg = r.suggestion;
@@ -103,6 +109,10 @@ export function mount(root, { store }) {
         row.classList.add("advice");
       }
       card.append(row);
+    }
+    if (r.kind === "misheard" || r.kind === "wrong_answer") {
+      const fix = correctionBlock(r, () => { draw(); fixes.refresh(); });
+      if (fix) card.append(fix);
     }
 
     const ctx = r.context || {};
@@ -138,6 +148,52 @@ export function mount(root, { store }) {
     return card;
   }
 
+  function notesBlock(r) {
+    const box = h("div", { class: "report-notes" });
+    const notes = r.notes || [];
+    if (notes.length) {
+      const ul = h("ul", { class: "report-notes-list" });
+      notes.forEach((n, i) => {
+        const x = h("button", { type: "button", class: "btn quiet small", "aria-label": "Delete this note", title: "Delete this note", text: "×" });
+        x.addEventListener("click", () => removeNote(r, i));
+        ul.append(h("li", {}, h("span", { class: "report-notes-text", text: n.text }),
+          h("span", { class: "muted small", title: clock(n.t), text: timeAgo(n.t) }), x));
+      });
+      box.append(ul);
+    }
+    const input = h("input", { type: "text", maxlength: "4000", autocomplete: "off", placeholder: "Add a note…", "aria-label": `Add a note to report: ${KIND_LABEL[r.kind] || r.kind}` });
+    const add = h("button", { type: "button", class: "btn", text: "Add note" });
+    const submit = () => addNote(r, input, add);
+    add.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+    box.append(h("div", { class: "report-notes-add" }, input, add));
+    return box;
+  }
+
+  async function addNote(r, input, btn) {
+    const text = input.value.trim();
+    if (!text) { input.focus(); return; }
+    btn.disabled = input.disabled = true;
+    try {
+      const upd = await post(`api/reports/${encodeURIComponent(r.id)}/notes`, { text });
+      r.notes = upd.notes || [];
+      draw();
+      const card = list.querySelector(`[data-id="${CSS.escape(r.id)}"] .report-notes-add input`);
+      if (card) card.focus();
+    } catch (e) {
+      btn.disabled = input.disabled = false;
+      toast(`Couldn't add the note: ${errText(e)}`, "error");
+    }
+  }
+
+  async function removeNote(r, i) {
+    try {
+      const upd = await del(`api/reports/${encodeURIComponent(r.id)}/notes/${i}`);
+      r.notes = upd.notes || [];
+      draw();
+    } catch (e) { toast(`Couldn't delete the note: ${errText(e)}`, "error"); }
+  }
+
   async function setStatus(r, st) {
     if (r.status === st) return;
     try {
@@ -155,6 +211,7 @@ export function mount(root, { store }) {
       reports = reports.filter((x) => x.id !== r.id);
       draw();
       toast("Report deleted.");
+      tuning.load();
     } catch (e) { toast(`Couldn't delete: ${errText(e)}`, "error"); }
   }
 
@@ -213,7 +270,9 @@ export function mount(root, { store }) {
     if (alive) draw();
   }
 
+  const fixes = fixesSection();
+  root.append(fixes.el);
   const off = store.on((w) => { if (w === "status" || w === "conn") drawHooks(); });
-  drawHooks(); draw(); load();
-  return () => { alive = false; off(); };
+  drawHooks(); draw(); load(); tuning.load();
+  return () => { alive = false; off(); tuning.stop(); };
 }

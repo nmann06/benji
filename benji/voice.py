@@ -18,9 +18,9 @@ import numpy as np
 import psutil
 import sounddevice as sd
 
-from benji import (alarms, audio, config, events, extras, eyesight, latency, learn, llm,
+from benji import (alarms, audio, config, events, extras, eyesight, latency, llm,
                     local_task, mandarin, notify, project, routines, stt, tools, tts)
-from benji.tools import dnd, kasa, spotify
+from benji.tools import dnd, kasa, spotify, tracker
 from benji.tools.clock import TZ
 from benji.wakeword import WakeWord
 
@@ -226,6 +226,19 @@ _THANKS = re.compile(_CANCEL_FILLER.replace("no |", "") + r"(?:(?:perfect|great|
                      r"(?: so much| very much| a lot| a bunch| mate| buddy| bud| man)?" + _CANCEL_END)
 
 
+# "Benji, stop" with nothing to stop (no reply or alarm going): a cancel, but answered "Okay."
+# so the owner knows it was heard. "to" is a misheard "hey" ("To Benji, stop."); repeats and a
+# "dude" or "please" count too ("Stop, dude. Stop.").
+_STOP_TAIL = r"(?: it| talking| that| now| please| dude| man| mate| bro| sir| jarvis| benji| thanks| thank you)*"
+_STOP_ONLY = re.compile(_CANCEL_FILLER.replace("(?:", "(?:to |", 1) + r"stop" + _STOP_TAIL
+                        + r"(?: stop" + _STOP_TAIL + r")*")
+STOPPED = "Okay."
+
+
+def is_stop(text):
+    return bool(_STOP_ONLY.fullmatch(_words(text)))
+
+
 def is_cancel(text, answering=False, thanks=True):
     """Whether text is only "never mind" or the like. answering: it answers Benji's question,
     so a bare "no" or "nothing" is the answer, not a cancel. thanks: a bare "thank you" counts
@@ -236,8 +249,9 @@ def is_cancel(text, answering=False, thanks=True):
 
 
 # The Improve page's report buttons, said aloud: "Hey Benji, false wake" saves the same report
-# (benji.panel.reports), says "Noted." and ends the conversation. Like never mind, the whole
-# utterance must match, so "that's wrong, it's Tuesday" still goes to Claude.
+# (benji.panel.reports), says "Noted." and ends the conversation. Several can be said at once
+# ("You misheard me and false wake"). Like never mind, the whole utterance must be reports, so
+# "that's wrong, it's Tuesday" still goes to Claude.
 _REPORT_START = r"(?:(?:report|log|record|note)(?: a| an| the| that)? )?"
 # Whisper often mishears "false wake" ("Ghostwake", "Felswake", "False wave") and "missed wake"
 # ("Mr. Wake"); those are matched too, since only the whole utterance counts.
@@ -254,7 +268,7 @@ _REPORTS = {
                    r"you missed (?:my|the) (?:wake|wake word|"
                    r"hey benji|hey jarvis)|you didn t (?:wake|wake up|hear me) the first time|"
                    r"i had to (?:say it|call you) twice",
-    "misheard": r"(?:you )?mis ?heard(?: me| that| it)?|mis ?hearing|you heard (?:me|that) wrong|"
+    "misheard": r"(?:you )?miss? ?heard(?: me| that| it)?|miss? ?hearing|you heard (?:me|that) wrong|"
                 r"that s not what i said|that isn t what i said|i didn t say that",
     "missed_stop": r"missed (?:the )?stop|you missed (?:my|the) stop|you didn t stop|"
                    r"you did not stop|why didn t you stop|i said stop|i told you to stop",
@@ -265,18 +279,52 @@ _REPORTS = {
     "wrong_answer": r"wrong answer|(?:that was|that s) (?:the |a )?wrong answer|bad answer|"
                     r"you got (?:that|it) wrong",
 }
-_REPORT_RES = {kind: re.compile(_CANCEL_FILLER + _REPORT_START + rf"(?:{phrases})" + _CANCEL_END)
-               for kind, phrases in _REPORTS.items()}
+# One report within an utterance of several, after the one before it ("... and false wake").
+_REPORT_JOIN = r"(?:(?:and|also|plus|then|and also|and then|oh and) )?"
+_REPORT_PIECES = {kind: re.compile(r" ?" + _REPORT_JOIN + _CANCEL_FILLER + _REPORT_START
+                                   + rf"(?:{phrases})(?= |$)")
+                  for kind, phrases in _REPORTS.items()}
+_REPORT_END = re.compile(_CANCEL_END)
 # missed_wake: the wake that started this conversation and the score that led up to it aren't
 # the miss, so they're left out of the report. Scores climb for about this long before a wake.
 WAKE_LEAD_SECONDS = 1.5
 _woke_at = 0.0  # when the wake word (or "Hey Benji" over Benji) last started listening
 
 
-def report_request(text):
-    """The report kind text asks for ("false wake": "false_wake"), or None."""
+def report_requests(text):
+    """The report kinds text asks for, in order ("you misheard me and false wake": ["misheard",
+    "false_wake"]), or [] unless it's all reports."""
+    words, at, kinds = _words(text), 0, []
+    while at < len(words):
+        found = [(match.end(), kind) for kind, regex in _REPORT_PIECES.items()
+                 if (match := regex.match(words, at))]
+        if not found:
+            break
+        at, kind = max(found)  # the longest: "i didn t say stop" over "i didn t say"
+        if kind not in kinds:
+            kinds.append(kind)
+    return kinds if kinds and _REPORT_END.fullmatch(words, at) else []
+
+
+# Close to a report's name but too far off to be sure of ("False week."): Benji asks "Do you
+# mean false wake?" and a yes saves the report. Again only the whole utterance counts.
+_REPORTS_MAYBE = {
+    "false_wake": r"(?:false|falls|fall s|fall|fals|fells|fels|fault|faults|ghost|frost|foss|"
+                  r"force|phil s) ?(?:wake|wakes|week|weeks|weak|wick|wig|walk|woke|work|wait|way|wage|"
+                  r"quake|lake|make|rake|bake)",
+}
+_REPORT_MAYBE_RES = {kind: re.compile(_CANCEL_FILLER + _REPORT_START + rf"(?:{phrases})" + _CANCEL_END)
+                     for kind, phrases in _REPORTS_MAYBE.items()}
+REPORT_NAMES = {"false_wake": "false wake"}
+CONFIRM_SECONDS = 30  # how long "Do you mean false wake?" waits for its yes
+
+
+def report_maybe(text):
+    """The report kind text sounds like but doesn't clearly ask for ("false week":
+    "false_wake"), or None."""
     words = _words(text)
-    return next((kind for kind, regex in _REPORT_RES.items() if regex.fullmatch(words)), None)
+    return next((kind for kind, regex in _REPORT_MAYBE_RES.items() if regex.fullmatch(words)),
+                None)
 
 
 def save_report(kind, text):
@@ -645,6 +693,7 @@ _TEXT_WHO = re.compile(r"^(?:(?:hey |ok |okay )?(?:jarvis|benji)[,.]? )?(?:can y
                        re.I)
 _NEVER_MIND = re.compile(r"\b(?:never ?mind|cancel|forget it|don't|do not|stop)\b", re.I)
 _texting = None  # the contact asked "What should it say?" for
+_confirming = None  # (kind, what was said, when) after "Do you mean false wake?"
 
 
 def _contact_only(text):
@@ -722,6 +771,29 @@ def _answered(stopped):
     return BARGED_IN if stopped == BARGED_IN else not stopped
 
 
+def _report(mic, turn, kinds, text):
+    """Save a report of each of kinds (text: what was said), say "Noted." and end the
+    conversation."""
+    failed = []
+    for kind in kinds:
+        try:
+            save_report(kind, text)
+        except Exception:
+            log.exception("couldn't save a %s report", kind)
+            failed.append(kind)
+    if not failed:
+        reply = "Noted." if len(kinds) == 1 else "Both noted." if len(kinds) == 2 else "All noted."
+    elif len(failed) == len(kinds):
+        reply = "I couldn't save that report, sir." if len(kinds) == 1 else "I couldn't save those reports, sir."
+    else:
+        reply = f"I couldn't save the {' or '.join(kind.replace('_', ' ') for kind in failed)} report, sir."
+    with _speaker:
+        _speak(mic, [reply], timing=turn)
+    mic.clear()
+    turn.reply, turn.outcome = reply, f"reported {', '.join(kinds)}"
+    return False  # the end chime, as for never mind
+
+
 def handle(mic, brain, utterance, follow_up=False):
     """Transcribe, ask Claude, speak. Returns False if there was nothing to answer."""
     turn = latency.Turn(utterance, follow_up)
@@ -734,7 +806,7 @@ def handle(mic, brain, utterance, follow_up=False):
 
 
 def _answer(mic, brain, utterance, follow_up, turn):
-    global _last_reply, _unfinished, _awaiting_please, _texting
+    global _last_reply, _unfinished, _awaiting_please, _texting, _confirming
     text, started, finished = utterance.transcribe()  # usually done during the pause already
     turn.transcribed(text, started, finished)
     if not text:
@@ -758,29 +830,52 @@ def _answer(mic, brain, utterance, follow_up, turn):
         if is_cancel(text):  # "No.": nothing more to say (as an answer it would go to Claude)
             turn.outcome = "cancelled"
             return False
+    # "Do you mean false wake?" (report_maybe): a yes saves the report, a no ends it, anything
+    # else is handled as usual.
+    if _confirming is not None:
+        (kind, said, asked), _confirming = _confirming, None
+        if time.monotonic() - asked <= CONFIRM_SECONDS:
+            if local_task.answer(text)[0]:
+                return _report(mic, turn, [kind], said)
+            if is_cancel(text):
+                log.info("not a %s report: %r", kind, text)
+                turn.outcome = "cancelled"
+                return False
     if (request := local_task.direct_request(text)) is not None:  # "local task: ..."
         return _local_task(mic, brain, turn, text, request)
     # Not while an alarm rings, where "cancel" turns it off (benji.alarms).
     answering = follow_up and not _texting and _last_reply and "?" in _last_reply
+    if not alarms.ringing() and is_stop(text):
+        log.info("stop with nothing to stop: okay")
+        _texting = _awaiting_please = None
+        alarms.drop_pending("voice")
+        with _speaker:
+            _speak(mic, [STOPPED], timing=turn)
+        mic.clear()
+        turn.reply, turn.outcome = STOPPED, "cancelled"
+        return False  # the end chime, as for never mind
     if not alarms.ringing() and is_cancel(text, answering, thanks=not _texting):
         log.info("never mind: nothing to do")
         _texting = _awaiting_please = None
         alarms.drop_pending("voice")  # "Which one?" asked about cancelling alarms
         turn.outcome = "cancelled"
         return False
-    if not alarms.ringing() and (kind := report_request(text)) is not None:
-        try:
-            save_report(kind, text)
-            reply = "Noted."
-        except Exception:
-            log.exception("couldn't save a %s report", kind)
-            reply = "I couldn't save that report, sir."
+    if not alarms.ringing() and (kinds := report_requests(text)):
         _texting = _awaiting_please = None
+        return _report(mic, turn, kinds, text)
+    if not alarms.ringing() and (kind := report_maybe(text)) is not None:
+        log.info("%r sounds like %s: asking", text, kind)
+        _texting = _awaiting_please = None
+        reply = f"Do you mean {REPORT_NAMES[kind]}?"
         with _speaker:
-            _speak(mic, [reply], timing=turn)
+            _, stopped = _speak(mic, [reply], timing=turn)
         mic.clear()
-        turn.reply, turn.outcome = reply, f"reported {kind}"
-        return False  # the end chime, as for never mind
+        if stopped == BARGED_IN:
+            turn.outcome = "stopped"
+            return BARGED_IN
+        _confirming, _last_reply = (kind, text, time.monotonic()), reply
+        turn.reply, turn.outcome = reply, f"asked about {kind}"
+        return True
     note = None  # for Claude, this turn only
     if _texting:
         to, _texting = _texting, None
@@ -823,6 +918,7 @@ def _answer(mic, brain, utterance, follow_up, turn):
             _, stopped = _speak(mic, [reply], timing=turn)
         mic.clear()
         _last_reply = turn.reply = reply
+        brain.remember(text, reply)
         turn.outcome = "stopped" if stopped else "eyesight (local)"
         return _answered(stopped)
     # Alarms never go to Claude (benji.alarms): set, listed and cancelled here, even in the
@@ -835,6 +931,7 @@ def _answer(mic, brain, utterance, follow_up, turn):
                 alarms.after_reply()  # a sound preview, if asked for
         mic.clear()
         _last_reply = turn.reply = reply
+        brain.remember(text, reply)
         turn.outcome = "stopped" if stopped else "alarm (local)"
         return _answered(stopped)
     if follow_up and _ADDRESSED.match(text):
@@ -856,25 +953,33 @@ def _answer(mic, brain, utterance, follow_up, turn):
         turn.outcome = "continued" if done is True else "stopped"
         return done
     _unfinished = None  # a new request: whatever was cut off before is dropped
-    # Goodnight and good morning (benji.routines): not in the follow-up window, where it may
-    # be said to someone else.
-    if not follow_up and (routine := routines.request(text)) is not None:
+    # Goodnight and good morning (benji.routines). Goodnight in the follow-up window too: said
+    # straight after a reply it's said to Benji, and Claude only said goodnight back ("Goodnight"
+    # after "Go ahead, sir."). Good morning not there, where it may be said to someone else.
+    routine = routines.request(text)
+    if routine == "night" or (routine == "morning" and not follow_up):
         if routine == "night":
-            return _goodnight(mic, turn)
+            done = _goodnight(mic, turn)
+            brain.remember(text, turn.reply or "Goodnight, sir.")
+            return done
         turn.outcome = "good morning"
         if alarms.ringing():  # "Hey Benji, good morning" over the alarm: off, then good morning
             alarms.stop()
             routines.pending.set()  # the voice loop runs it once the alarm has stopped
+            brain.remember(text, "(The alarm was turned off; the good morning routine follows.)")
             return False
-        return BARGED_IN if _good_morning(mic) == BARGED_IN else False
+        said = _good_morning(mic)
+        brain.remember(text, _last_reply or "Good morning, sir.")
+        return BARGED_IN if said == BARGED_IN else False
     # Not in the follow-up window, where it may be someone else asking: Claude judges that.
-    # Lights on or off is the same request whoever says it.
+    # Lights on or off is the same request whoever says it, and "I made my bed" is true
+    # whoever it's said to (tracker.local_reply: ticked, "Checked.").
     if (on := dnd.request(text)) is not None:
         reply = dnd.set_dnd(on)
     elif (action := kasa.all_lights_request(text)) is not None:
         reply = kasa.switch_all(action)
     else:
-        reply = None if follow_up else local_answer(text)
+        reply = tracker.local_reply(text) or (None if follow_up else local_answer(text))
     if reply is not None:
         log.info("answering locally: %s", reply)
         with _speaker:
@@ -882,7 +987,7 @@ def _answer(mic, brain, utterance, follow_up, turn):
         mic.clear()
         _last_reply = turn.reply = reply
         turn.outcome = "stopped" if stopped else "answered locally"
-        learn.log_exchange("voice", text, reply, [reply], [], follow_up)
+        brain.remember(text, reply)  # logged too, for learning mode and the other channels
         return _answered(stopped)
     # With a project open, Claude still hears everything first: it passes on what's about the
     # project's work (project_message) and answers the rest itself.
@@ -1247,7 +1352,9 @@ def run():
                 _alarm_mode(mic, wake, brain)
                 continue  # a morning alarm turned off: good morning, next time round
             if score is None and routines.pending.is_set():
-                if _good_morning(mic) == BARGED_IN:
+                said = _good_morning(mic)
+                brain.remember("(The morning alarm was turned off.)", _last_reply or "Good morning, sir.")
+                if said == BARGED_IN:
                     _barged_in(mic, brain)
                 continue
             if score is None and (fired := next((s for s in silent if s.fired), None)):

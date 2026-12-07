@@ -35,9 +35,9 @@ def S(key, category, label, kind, default, about, choices=None, secret=False):
 
 
 _EXTRA = extras.more_settings(S)  # those of the gitignored private/, if it has any
-CATEGORIES = ["Claude", "Voice", "Listening", "Speech recognition", "Do not disturb", "Alarms",
-              *_EXTRA.get("categories", []), "Discord", "Calendar & briefing", "Services",
-              "Accounts & keys"]
+CATEGORIES = ["Claude", "Auto todos", "Voice", "Listening", "Speech recognition",
+              "Do not disturb", "Alarms", *_EXTRA.get("categories", []), "Discord",
+              "Calendar & briefing", "Services", "Accounts & keys"]
 
 
 SETTINGS = [
@@ -56,6 +56,19 @@ SETTINGS = [
     S("PROJECT_MODEL", "Claude", "Project mode model", "choice", "sonnet",
       "Claude Code model for project mode (opus uses up the plan faster)",
       ["haiku", "sonnet", "opus", "fable"]),
+    # Auto todos
+    S("AUTO_TODOS", "Auto todos", "Auto todos", "bool", "on",
+      "Do the Trello cards starting with /auto by itself overnight, as Claude Code on your plan, "
+      "on nights you've said goodnight"),
+    S("AUTO_TODO_LIST", "Auto todos", "Trello list", "text", "Jarvis todo",
+      "The list on the main board whose /auto cards are done"),
+    S("AUTO_TODO_WINDOW", "Auto todos", "Hours", "text", "0:00-5:00",
+      "When they may run, local time (H:MM-H:MM, 24-hour; may cross midnight)"),
+    S("AUTO_TODO_DAILY_RESERVE", "Auto todos", "Keep per day left (%)", "float", "12",
+      "Weekly usage is kept under 100 minus this times the days left until the weekly reset "
+      "(3 days left: 64%)"),
+    S("AUTO_TODO_MINUTES", "Auto todos", "Longest job (minutes)", "int", "90",
+      "Each job is stopped after this long, or just before the hours end"),
     # Voice
     S("VOICE_ENABLED", "Voice", "Voice", "bool", "on",
       "Listen for \"Hey Benji\" and talk; off leaves only Discord and the Claude connection"),
@@ -219,6 +232,7 @@ RANGES = {
     "ALARM_START_VOLUME": (0, 100), "ALARM_MIN_VOLUME": (0, 100), "ALARM_SNOOZE_MINUTES": (1, 120),
     "ALARM_BEFORE_FIRST_EVENT": (0, 240), "BRIEFING_BEFORE_ALARM": (0, 240),
     "CLAUDE_PREWARM_MINUTES": (1, 600), "EYESIGHT_MINUTES": (1, 240),
+    "AUTO_TODO_DAILY_RESERVE": (0, 14), "AUTO_TODO_MINUTES": (5, 600),
     "SPOTIFY_REMOTE_DUCK": (0, 1),
     "MCP_PORT": (1024, 65535), "PANEL_PORT": (1024, 65535), **_EXTRA.get("ranges", {}),
 }
@@ -263,6 +277,11 @@ def _check(s, value):
         m = re.fullmatch(r"(\d{1,2}):(\d\d)", value.strip())
         if not m or int(m[1]) > 23 or int(m[2]) > 59:
             raise ValueError(f"{s['label']}: a time like 7:45 (24-hour)")
+    if s["key"] == "AUTO_TODO_WINDOW":
+        m = re.fullmatch(r"\s*(\d{1,2}):(\d\d)\s*-\s*(\d{1,2}):(\d\d)\s*", value)
+        if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59 \
+                or (int(m[1]), int(m[2])) == (int(m[3]), int(m[4])):
+            raise ValueError(f"{s['label']}: a window like 0:00-5:00 (24-hour)")
     if s["key"] == "TODO_REMIND_TIMES":
         times = [t.strip() for t in value.split(",") if t.strip()]
         if not times or not all(re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", t) for t in times):

@@ -164,6 +164,22 @@ similar. Benji saves the report inside its own process, with what it heard as th
 - `DELETE /api/reports/<id>/notes/<n>`: removes the n-th added note (from 0); returns the report.
 - `DELETE /api/reports/<id>`: deletes the report and its audio.
 
+What the owner actually said, on misheard and wrong-answer reports (`benji/panel/corrections.py`):
+- `POST /api/reports/<id>/corrections` `{"turn": 1, "said": "Benji, false wake"}`: turn is the
+  index in the report's `context.turns`. Returns the report, whose `corrections` is
+  `[{"turn": 1, "heard": "...", "said": "...", "t": ..., "clip_seconds": 1.8}]` (or
+  `"clip_problem": "why there's no clip"` instead of `clip_seconds`). Also kept in
+  `data/stt-fixes.json`, which outlives the report, and, with the turn cut out of the audio
+  (found by transcribing the 30 s with small.en on the CPU, a few seconds), in
+  `data/stt-dataset/` (`clips/*.wav` and `metadata.jsonl`: `file_name`, `text`, `heard`, ...).
+- `DELETE /api/reports/<id>/corrections/<turn>`: takes one back everywhere; returns the report.
+- `GET /api/stt`: `{"fixes": [{"kind": "whole|phrase", "heard": "missed week", "said": "missed
+  wake", "count": 1}], "hotwords": ["Hyde"], "corrections": 4, "dataset": {"clips": 3, "seconds":
+  5.6, "folder": "...", "worth_trying": 300}}`. Benji (`benji/stt_fixes.py`) applies the fixes to
+  every voice transcript and passes the hotwords to Whisper, reading the file again when it changes.
+- `POST /api/stt/remove` `{"kind": "whole|phrase|hotword", "heard": "..."}`: stops one applying
+  (for good: corrections made later don't bring it back); returns what `GET /api/stt` does.
+
 ### Wake word
 
 The Wake word page: the owner's own clips of the wake words, recorded from the Benji machine's
@@ -215,6 +231,45 @@ the Benji phrases' thresholds, and retraining. Phrases: `hey_benji`, `benji`, an
   object with all output so far), then `{"type": "line", "line": "..."}` per output line, then
   `{"type": "done", ...}` (the `retrain` object, without lines). Ends at once if none is running.
 
+Thresholds and training data from wake reports (`benji/panel/wake_tuning.py`, shown on the
+Improve page):
+
+- `GET /api/wake/tuning`: starts working them out in the background if any clip, cut, toggle,
+  wake report or model changed since last time, and answers at once:
+
+```json
+{"running": false, "step": null, "error": null, "finished": 1796300000.0,
+ "result": {"cost": 3.0, "floors": {"hey_benji": 0.5, "benji": 0.6},
+            "suggested": {"hey_benji": 0.96, "benji": 0.96}, "note": null,
+            "phrases": {"hey_benji": {"clips": 43, "cuts": 3, "woke_now": 32, "woke_suggested": 30,
+                                      "current": 0.82, "effective": 0.82, "pinned": false},
+                        "benji": {"...": "the same"},
+                        "not_wake": {"clips": 0, "cuts": 34, "woke_now": 7, "woke_suggested": 2}}},
+ "cuts": [{"id": "20261201-114221-false_wake-cut1", "report": "20261201-114221-false_wake",
+           "kind": "false_wake", "t": 1796211741.0, "role": "negative", "label": "not_wake",
+           "start": 18.39, "end": 20.59, "phrase": "benji", "score": 0.91, "source": "model",
+           "heard": "C7. KG7.", "flag": null, "use": true,
+           "scores": {"hey_benji": 0.0014, "benji": 0.9949}}],
+ "problems": {"20261204-170748-false_wake": "The wake was 35 s before the report, ..."}}
+```
+
+  The first run listens to each false_wake and missed_wake report once with Whisper (`small.en`
+  on the CPU, a few seconds each) and cuts out what to train on: for a false wake, the 2.2 s up
+  to where the wake fired (a negative, `not_wake`); for a missed wake, each "Hey Benji" or
+  "Benji" said before the wake that worked that no wake fired on (a positive for that phrase).
+  Cuts are `data/wake-cuts/<label>/<id>.wav` with `<id>.json` (above, without `scores`), which
+  `~/benji-wakeword/retrain` uses as extra clips; `data/wake-cuts/index.json` keeps what Whisper
+  heard, `problems` and the toggles. Every clip and cut in use is then scored again with the
+  models installed now, and `suggested` is the pair that best separates them: `woke_*` count the
+  recordings that would wake Benji at the thresholds in effect now and at `suggested`. `result`
+  is null until the first run ends; `suggested` is null (with `note`) without enough recordings.
+  A cut whose `flag` is set (Whisper heard a wake word in a false wake) starts with `use` false.
+- `POST /api/wake/tuning/apply`: writes `suggested` to `thresholds.json` as
+  `/api/wake/threshold` does; returns `{"thresholds": {...}}`. 409 while it's working or if
+  anything changed since.
+- `GET /api/wake/cuts/<id>/audio`: the cut's WAV. `POST /api/wake/cuts/<id>` `{"use": false}`:
+  leaves it out of the thresholds and training (or back in); returns `{"cut": {...}}`.
+
 The voice hooks' wake fields name the phrase: `level` messages carry `wake_phrase` (the phrase
 nearest firing), a report's context has `peak_wake_phrase` and `thresholds`, and each of its
 `wakes` has `phrase`, `threshold` and `source` (`model`, or `vosk` for the stand-in used while a
@@ -257,23 +312,57 @@ samples every 10 s and keeps each minute's average in `data/power/YYYY-MM-DD.jso
 `POST /api/power/config` with any of `{"off", "mid", "on"}` (¢/kWh), `base_w`, `screen_w` (W) and
 `efficiency` (0.5 to 1) returns `{"config": {...}}`.
 
+### Health
+
+`GET /api/health`: the last scan's results (`benji/health.py`, saved in `data/health.json`), and
+whether this panel is scanning right now.
+
+```json
+{"saved": {"t": 1796612400.5, "took": 2.3,
+           "results": [{"id": "benji.service", "group": "Services", "name": "Benji",
+                        "status": "ok", "detail": "Running: ...", "fix": ""},
+                       {"id": "device-laptop", "group": "Devices", "name": "laptop",
+                        "status": "info", "detail": "Online.", "fix": "", "online": true}]},
+ "scanning": false, "every": 600}
+```
+
+`saved` is null before the first scan. `status` is `ok`, `down`, `off` (not set up, or switched
+off on purpose: not a fault) or `info` (other devices on Tailscale). Groups, in order: Benji,
+Services, Connections, This machine, Devices. `fix` is set for down ones. Benji scans every
+`every` seconds by itself, and posts in #benji when a check is down two scans in a row and again
+when it's back.
+
+`POST /api/health/scan`: runs every check now (each within 25 s; one slower than that is down)
+and returns the same shape with the new results. Asked while a scan is running, it waits for that
+one.
+
+The panel also watches Benji itself, since Benji can't say it's down: a minute after it starts and
+then every 10 minutes it looks at the Benji service, the background loop's heartbeat and the
+Discord bot (`benji.health.watch`), and posts "Benji is down" in #benji (two looks in a row, once
+an outage) and "Benji is back", through Discord's HTTP API (as `tests/discord_ping.py`). Where it
+got to is kept in `data/health-watch.json`. Benji's own scans leave those three to it.
+
 ## Pages
 
 1. **Home**: big light, service status and buttons, mic meter, mute, restart banner.
 2. **Setup**: machine checks, then each integration's instructions, fields, sign-in and Test button.
 3. **Settings**: every setting from `/api/settings` by category, with Restart when needed.
 4. **Improve**: the six report buttons, large and pressable mid-conversation; reports listed below
-   with audio player, context, suggestion and Apply.
+   with audio player, context, suggestion and Apply. Misheard reports have a "What I actually
+   said" box; the speech recognition fixes in effect, and the fine-tuning data's size, are below.
 5. **Wake word**: clip counts per phrase against a target, Record (with tips), the clips with
    playback and delete, each model's state and threshold slider, Retrain with live output and
    the latest report.
 6. **Stats**: charts from `/api/stats`.
 7. **Power**: hyde's electricity use and cost from `/api/power`, and the prices.
-8. **Logs**: live log viewer.
+8. **Health**: everything Benji depends on, up or down, from `/api/health`, with Scan now.
+9. **Logs**: live log viewer.
 
 ## Audio privacy
 
 The 30 s mic buffer lives in the Benji process's memory and is overwritten continuously. Audio
-reaches disk only when a report button is pressed or a clip is recorded on the Wake word page.
+reaches disk only when a report button is pressed or a clip is recorded on the Wake word page. A
+correction on a report copies that turn's audio into `data/stt-dataset/`, kept until the
+correction is taken back (deleting the report doesn't delete it).
 Reports and clips stay in `data/` (gitignored) and can be deleted from the Improve and Wake word
 pages.

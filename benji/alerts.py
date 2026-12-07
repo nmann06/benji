@@ -16,6 +16,7 @@ import socket
 import threading
 
 from benji import config, llm, local_task, notify
+from benji.tools import tracker
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +58,8 @@ def _answer(conn, question, aloud):
                 log.info("terminal%s: %s", " (aloud)" if aloud else "", question)
                 if (request := local_task.direct_request(question)) is not None:
                     reply = local_task.described(local_task.start(request, source="terminal"))
+                    brain.remember(question, reply)
+                elif (reply := tracker.local_reply(question)) is not None:  # "I made my bed"
                     brain.remember(question, reply)
                 else:
                     reply = brain.ask(question)

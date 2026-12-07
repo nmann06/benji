@@ -9,7 +9,7 @@ import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 
-from benji import config
+from benji import config, stt_fixes
 
 SAMPLE_RATE = 16000  # what Whisper expects
 
@@ -57,7 +57,7 @@ def transcribe(audio):
     # vad_filter skips non-speech audio first; otherwise Whisper invents words like "You" on silence.
     segments, _ = get_model().transcribe(audio, language="en", beam_size=1,
                                          vad_filter=True, condition_on_previous_text=False,
-                                         hotwords="Benji, Jarvis")
+                                         hotwords=stt_fixes.hotwords("Benji, Jarvis"))
     return " ".join(s.text.strip() for s in segments).strip()
 
 

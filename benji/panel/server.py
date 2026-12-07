@@ -17,7 +17,8 @@ from pathlib import Path
 from aiohttp import web
 
 from benji import settings
-from benji.panel import hooks, power, reports, wake
+from benji.panel import corrections
+from benji.panel import hooks, power, reports, wake, wake_tuning
 
 log = logging.getLogger("benji.panel")
 
@@ -36,6 +37,7 @@ MAX_JOB_OUTPUT = 65536
 LINE_LIMIT = 1 << 20
 TAILSCALE_RETRY_SECONDS = 60
 STARTING_SECONDS = 120  # the voice loop loads its models before the hooks start
+WATCH_FIRST_SECONDS = 60  # the panel's first look at whether Benji is up (benji.health.watch)
 
 TOKEN = web.AppKey("token", str)
 HUB = web.AppKey("hub", hooks.Hub)
@@ -44,6 +46,7 @@ TASKS = web.AppKey("tasks", list)
 RECORDER = web.AppKey("recorder", wake.Recorder)
 RETRAIN = web.AppKey("retrain", wake.Retrain)
 SAMPLER = web.AppKey("sampler", power.Sampler)
+TUNING = web.AppKey("tuning", wake_tuning.Tuning)
 
 
 class Fail(Exception):
@@ -467,6 +470,50 @@ async def get_checks(request):
     return web.json_response({"checks": await asyncio.to_thread(module.checks)})
 
 
+# Health
+
+def _health():
+    """benji.health, imported only when asked for (it loads Benji's settings)."""
+    try:
+        return importlib.import_module("benji.health")
+    except (Exception, SystemExit) as e:
+        log.warning("benji.health isn't available: %s", e)
+        raise Fail(503, "The health checks aren't available: benji/health.py failed to load. "
+                        "See the panel's log.") from None
+
+
+def _health_reply(module, saved):
+    if saved:
+        saved = {**saved, "results": [{**r, "detail": reports.mask(r.get("detail", "")),
+                                       "fix": reports.mask(r.get("fix", ""))} for r in saved["results"]]}
+    return web.json_response({"saved": saved, "scanning": module.scanning(), "every": module.EVERY})
+
+
+async def get_health(request):
+    module = _health()
+    return _health_reply(module, await asyncio.to_thread(module.latest))
+
+
+async def post_health_scan(request):
+    module = _health()
+    return _health_reply(module, await asyncio.to_thread(module.scan))
+
+
+async def watch_benji():
+    """Every health.EVERY seconds, post in #benji if Benji itself is down, or back (Benji can't
+    say so itself: benji.health.watch)."""
+    await asyncio.sleep(WATCH_FIRST_SECONDS)
+    while True:
+        every = 600
+        try:
+            module = _health()
+            every = module.EVERY
+            await asyncio.to_thread(module.watch)
+        except Exception:
+            log.exception("watching Benji failed")
+        await asyncio.sleep(every)
+
+
 # Improve
 
 async def post_report(request):
@@ -540,6 +587,48 @@ async def report_delete(request):
     if not reports.delete(request.match_info["id"]):
         raise _no_report()
     return web.json_response({"message": "Deleted."})
+
+
+# What the owner actually said (benji.panel.corrections)
+
+async def report_correction(request):
+    body = await _body(request)
+    turn, said = body.get("turn"), body.get("said")
+    if not isinstance(turn, int) or isinstance(turn, bool) or not isinstance(said, str):
+        raise Fail(400, '"turn" must be a number and "said" text.')
+    try:
+        report = await asyncio.to_thread(corrections.save, request.match_info["id"], turn, said)
+    except ValueError as e:
+        raise Fail(400, str(e)) from None
+    if report is None:
+        raise _no_report()
+    return web.json_response(report)
+
+
+async def report_clear_correction(request):
+    try:
+        report = await asyncio.to_thread(corrections.clear, request.match_info["id"],
+                                         int(request.match_info["n"]))
+    except ValueError:
+        raise Fail(404, "That turn has no correction.") from None
+    if report is None:
+        raise _no_report()
+    return web.json_response(report)
+
+
+async def get_stt(request):
+    return web.json_response(await asyncio.to_thread(corrections.summary))
+
+
+async def stt_remove(request):
+    body = await _body(request)
+    kind, text = body.get("kind"), body.get("heard")
+    if kind not in ("whole", "phrase", "hotword") or not isinstance(text, str):
+        raise Fail(400, '"kind" is whole, phrase or hotword, and "heard" is text.')
+    try:
+        return web.json_response(await asyncio.to_thread(corrections.remove_rule, kind, text))
+    except ValueError as e:
+        raise Fail(400, str(e)) from None
 
 
 # Stats
@@ -651,6 +740,35 @@ async def wake_retrain_stream(request):
         retrain.unsubscribe(stream)
 
 
+# Wake thresholds and training data from reports (the Improve page)
+
+async def get_tuning(request):
+    tuning = request.app[TUNING]
+    await asyncio.to_thread(tuning.refresh)
+    return web.json_response(await asyncio.to_thread(tuning.state))
+
+
+async def tuning_apply(request):
+    limits = await asyncio.to_thread(request.app[TUNING].apply)
+    return web.json_response({"thresholds": limits})
+
+
+async def cut_audio(request):
+    path = wake_tuning.cut_path(request.match_info["id"])
+    if path is None:
+        raise Fail(404, "There's no such cut.")
+    return web.FileResponse(path, headers={"Content-Type": "audio/wav"})
+
+
+async def cut_use(request):
+    use = (await _body(request)).get("use")
+    cut = await asyncio.to_thread(wake_tuning.set_use, request.match_info["id"], use)
+    if cut is None:
+        raise Fail(404, "There's no such cut.")
+    await asyncio.to_thread(request.app[TUNING].refresh)
+    return web.json_response({"cut": cut})
+
+
 # The app
 
 async def _start_hub(app):
@@ -658,6 +776,9 @@ async def _start_hub(app):
     app[TASKS].append(task)
     task.add_done_callback(app[TASKS].remove)
     task = asyncio.create_task(app[SAMPLER].run())
+    app[TASKS].append(task)
+    task.add_done_callback(app[TASKS].remove)
+    task = asyncio.create_task(watch_benji())
     app[TASKS].append(task)
     task.add_done_callback(app[TASKS].remove)
 
@@ -677,6 +798,7 @@ def create_app(token):
     app = web.Application(middlewares=[guard])
     app[TOKEN], app[HUB], app[JOBS], app[TASKS] = token, hooks.Hub(), {}, []
     app[RECORDER], app[RETRAIN], app[SAMPLER] = wake.Recorder(), wake.Retrain(), power.Sampler()
+    app[TUNING] = wake_tuning.Tuning()
     app.on_startup.append(_start_hub)
     app.on_shutdown.append(_close_streams)
     app.on_cleanup.append(_stop_tasks)
@@ -696,6 +818,8 @@ def create_app(token):
     r.add_post("/api/integrations/{id}/login", login_integration)
     r.add_get("/api/jobs/{id}", get_job)
     r.add_get("/api/checks", get_checks)
+    r.add_get("/api/health", get_health)
+    r.add_post("/api/health/scan", post_health_scan)
     r.add_post("/api/reports", post_report)
     r.add_get("/api/reports", get_reports)
     r.add_get("/api/reports/{id}/audio", report_audio)
@@ -704,6 +828,10 @@ def create_app(token):
     r.add_post("/api/reports/{id}/notes", report_add_note)
     r.add_delete("/api/reports/{id}/notes/{n}", report_delete_note)
     r.add_delete("/api/reports/{id}", report_delete)
+    r.add_post("/api/reports/{id}/corrections", report_correction)
+    r.add_delete("/api/reports/{id}/corrections/{n}", report_clear_correction)
+    r.add_get("/api/stt", get_stt)
+    r.add_post("/api/stt/remove", stt_remove)
     r.add_get("/api/stats", get_stats)
     r.add_get("/api/power", get_power)
     r.add_post("/api/power/config", post_power_config)
@@ -715,6 +843,10 @@ def create_app(token):
     r.add_post("/api/wake/threshold", wake_threshold)
     r.add_post("/api/wake/retrain", wake_retrain)
     r.add_get("/api/wake/retrain/stream", wake_retrain_stream)
+    r.add_get("/api/wake/tuning", get_tuning)
+    r.add_post("/api/wake/tuning/apply", tuning_apply)
+    r.add_get("/api/wake/cuts/{id}/audio", cut_audio)
+    r.add_post("/api/wake/cuts/{id}", cut_use)
     r.add_get("/{path:.*}", web_file)
     return app
 

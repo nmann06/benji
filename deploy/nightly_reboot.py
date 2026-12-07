@@ -12,14 +12,19 @@ from 3:00 to 4:45), which restarts the machine when it exits 0. It says no unles
   $XDG_RUNTIME_DIR/benji-windows/<pid>.json (benji_code/presence.py); a window without one, or
   one gone quiet, counts as busy, so windows opened before that existed hold the restart off;
 - Benji itself isn't doing anything: nothing running in benji.service besides Benji (a reply
-  being spoken, an alarm ringing, a project's `claude -p`), and no user service mid-run (job funnel);
+  being spoken, an alarm ringing, a project's or an overnight auto todo's `claude -p`), and no
+  user service mid-run (job funnel);
 - no alarm in the next ALARM_MARGIN minutes (its briefing is written before it) and no timer
   running out in the next TIMER_MARGIN (running timers are saved and come back by themselves).
 
 Then it writes REOPEN: the Benji windows in the benji tmux (`tmux -L benji`, which benji-code
 starts over ssh: attached or detached, session names benji-1, benji-2...), every session of
 the owner's own tmux (folder, and the Benji window's conversation in it), and Benji windows
-opened outside tmux, which come back in tmux sessions of their own.
+opened outside tmux, which come back in tmux sessions of their own. Two kinds of window don't
+come back (layout()): a second window on a conversation another window has open (resuming it
+again from the laptop, with the first one left running detached, made five of one), and one
+whose conversation has had no message for STALE_DAYS; either can be opened again with
+`benji -r <id>`. A session of the owner's tmux left with nothing else isn't reopened.
 At boot, deploy/benji-reopen.service runs `reopen`: the benji tmux sessions come back on that
 socket under the same names, started as benji_code/detach.py starts them, so `benji attach`
 finds them; the owner's own sessions come back as they were (`tmux attach -t <name>`). Each
@@ -59,6 +64,8 @@ FRESH = 30          # seconds: a window's file older than this means the window 
 ALARM_MARGIN = 60   # minutes
 TIMER_MARGIN = 15   # minutes
 REOPEN_MAX_AGE = 6 * 3600  # seconds: an older REOPEN is from a restart that didn't happen
+STALE_DAYS = 2  # a window whose conversation has been quiet this long isn't reopened
+PROJECTS = os.path.join(HOME, ".claude", "projects")  # Claude Code's transcripts
 NOT_NOW = 3
 BENJI_SOCKET = "benji"  # detach.SOCKET: `tmux -L benji`
 OLD_SOCKET = "jarvis"  # detach.OLD_SOCKET, before the rename
@@ -187,15 +194,69 @@ def tmux_panes():
     return panes
 
 
-def layout(states):
+def last_active(conversation_id):
+    """When the conversation last had a message (epoch seconds), from the end of its transcript
+    in PROJECTS, or None if it can't be found. A window reopened on it at boot writes only
+    lines without a time, so a reopen doesn't count as activity."""
+    if not conversation_id:
+        return None
+    try:
+        folders = os.listdir(PROJECTS)
+    except OSError:
+        return None
+    for folder in folders:
+        try:
+            with open(os.path.join(PROJECTS, folder, f"{conversation_id}.jsonl"), "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 2 * 1024 * 1024))
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                row = json.loads(line)
+                if row.get("type") in ("user", "assistant") and row.get("timestamp"):
+                    return datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (ValueError, AttributeError):
+                continue
+        return None
+    return None
+
+
+def left_out(states, now):
+    """{id(state): why} for the windows not worth reopening on their own: a second window on a
+    conversation already open in another (the first one found comes back, one in the owner's
+    own tmux before others), and one whose conversation has had nothing for STALE_DAYS (it can
+    still be reopened with `benji -r <id>`)."""
+    seen, out = set(), {}
+    own_first = sorted(states, key=lambda s: not (s.get("tmux") and not s.get("detached_tmux")))
+    for state in own_first:
+        conversation_id = state.get("session")
+        if conversation_id and conversation_id in seen:
+            out[id(state)] = f"another window has {conversation_id} open"
+            continue
+        if conversation_id:
+            seen.add(conversation_id)
+        active = last_active(conversation_id)
+        if active is not None and now - active > STALE_DAYS * 86400:
+            out[id(state)] = f"{conversation_id} untouched for {(now - active) / 86400:.0f} days"
+    return out
+
+
+def layout(states, now=None):
     """What REOPEN holds: [{"session": name, "windows": [{"cwd", "benji": None or session id}]}],
     with "socket": "benji" (or "jarvis", the old one) on the sessions of the benji tmux
-    (benji_code/detach.py)."""
+    (benji_code/detach.py). Windows left_out() don't come back: in the owner's tmux a shell
+    takes the place of one, unless that's all its session had."""
     benji_in = {}  # pane id -> the window's state
     in_benji_tmux = {}  # session name -> the window's state
     outside = []
     panes = tmux_panes()
+    skip = left_out(states, time.time() if now is None else now)
+    dropped = {}  # session of the owner's tmux -> its windows that held a left-out Benji window
     for state in states:
+        if id(state) in skip and state.get("tmux") not in panes:
+            continue
         if state.get("detached_tmux"):
             in_benji_tmux[state["detached_tmux"]] = state
         elif state.get("tmux") in panes:
@@ -205,15 +266,22 @@ def layout(states):
     sessions = {}
     for pane, (session, window, path) in panes.items():
         state = benji_in.get(pane)
-        entry = {"cwd": state["cwd"] if state else path,
-                 "benji": (state.get("session") or "") if state else None}
+        if state and id(state) in skip:
+            entry = {"cwd": state["cwd"], "benji": None}
+        else:
+            entry = {"cwd": state["cwd"] if state else path,
+                     "benji": (state.get("session") or "") if state else None}
         windows = sessions.setdefault(session, {})
-        windows.setdefault(window, entry)  # split panes come back as one window
+        if windows.setdefault(window, entry) is entry and state and id(state) in skip:  # split panes come back as one window
+            dropped.setdefault(session, set()).add(window)
+    # A session of the owner's tmux that only ever held left-out windows doesn't come back as
+    # empty shells (the outside windows a restart reopened as window-1... would otherwise stay).
+    emptied = {name for name, gone in dropped.items() if gone >= set(sessions[name])}
     out = [{"session": name, "windows": [w for _, w in sorted(windows.items())]}
-           for name, windows in sessions.items()]
+           for name, windows in sessions.items() if name not in emptied]
     for n, state in enumerate(outside, 1):
         name = f"window-{n}"
-        while name in sessions:
+        while name in sessions and name not in emptied:
             name += "x"
         out.append({"session": name, "windows": [{"cwd": state["cwd"], "benji": state.get("session") or ""}]})
     for name, state in sorted(in_benji_tmux.items()):
@@ -243,7 +311,10 @@ def check(dry_run):
     if problems:
         log("not now: " + "; ".join(problems))
         return NOT_NOW
-    plan = {"saved": now, "sessions": layout([state for _, state in found])}
+    states = [state for _, state in found if state]
+    plan = {"saved": now, "sessions": layout(states, now)}
+    for why in left_out(states, now).values():
+        log(f"not reopening a window: {why}")
     if dry_run:
         log("would restart now; reopening:\n" + json.dumps(plan["sessions"], indent=1))
         return 0

@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -19,6 +20,7 @@ def no_real_files(monkeypatch, tmp_path):
     monkeypatch.setattr(nr, "OLD_REOPEN", str(tmp_path / "old-none.json"))
     monkeypatch.setattr(nr, "WINDOWS", str(tmp_path / "benji-windows"))
     monkeypatch.setattr(nr, "OLD_WINDOWS", str(tmp_path / "jarvis-windows"))
+    monkeypatch.setattr(nr, "PROJECTS", str(tmp_path / "projects"))
 
 
 def state(**kw):
@@ -102,8 +104,8 @@ def test_an_old_restart_is_left_alone(monkeypatch, tmp_path):
 
 
 def test_windows_from_before_the_rename_are_read_on_the_old_socket(monkeypatch, tmp_path):
-    for folder, pid, st in (("benji-windows", 11, state(detached_tmux="benji-1", tmux_socket="benji")),
-                            ("jarvis-windows", 12, state(detached_tmux="jarvis-2"))):
+    for folder, pid, st in (("benji-windows", 11, state(detached_tmux="benji-1", tmux_socket="benji", session="a")),
+                            ("jarvis-windows", 12, state(detached_tmux="jarvis-2", session="b"))):
         (tmp_path / folder).mkdir(exist_ok=True)
         (tmp_path / folder / f"{pid}.json").write_text(json.dumps(st))
     monkeypatch.setattr(nr, "wrapper_pids", lambda: [11, 12, 13])
@@ -137,3 +139,44 @@ def test_the_hold_file_still_holds_the_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(nr, "uptime_days", lambda: 9)
     monkeypatch.setattr(nr, "windows", lambda: pytest.fail("held: shouldn't look further"))
     assert nr.check(False) == nr.NOT_NOW
+
+
+def transcript(tmp_path, conversation_id, when):
+    folder = tmp_path / "projects" / "-home-nate"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(when, timezone.utc).isoformat().replace("+00:00", "Z")
+    (folder / f"{conversation_id}.jsonl").write_text(
+        json.dumps({"type": "user", "timestamp": stamp, "message": {"content": "hi"}}) + "\n"
+        + json.dumps({"type": "cost-state", "sessionId": conversation_id}) + "\n")  # a reopen's line
+
+
+def test_last_active_reads_the_last_message_not_a_reopen(tmp_path):
+    transcript(tmp_path, "s1", 1_795_000_000)
+    assert nr.last_active("s1") == pytest.approx(1_795_000_000)
+    assert nr.last_active("nope") is None and nr.last_active("") is None
+
+
+def test_a_conversation_open_twice_comes_back_once(monkeypatch):
+    monkeypatch.setattr(nr, "tmux_panes", lambda: {"%0": ("mine", 0, "/home/nate")})
+    out = nr.layout([state(detached_tmux="jarvis-5", tmux_socket="jarvis", session="lab"),
+                     state(detached_tmux="jarvis-6", tmux_socket="jarvis", session="lab"),
+                     state(tmux="%0", cwd="/mine", session="lab"),
+                     state(cwd="/loose", session="lab")])
+    assert out == [{"session": "mine", "windows": [{"cwd": "/mine", "benji": "lab"}]}]
+
+
+def test_a_stale_window_stays_closed(monkeypatch, tmp_path):
+    now = 1_795_000_000
+    for conversation_id, age in (("old", 3 * 86400), ("new", 3600), ("mine", 9 * 86400), ("gone", 5 * 86400)):
+        transcript(tmp_path, conversation_id, now - age)
+    monkeypatch.setattr(nr, "tmux_panes", lambda: {"%0": ("mine", 0, "/home/nate"), "%1": ("mine", 1, "/src"),
+                                                   "%2": ("window-1", 0, "/home/nate")})
+    out = nr.layout([state(detached_tmux="benji-1", session="old"),
+                     state(detached_tmux="benji-2", session="new"),
+                     state(cwd="/loose", session="unknown"),  # no transcript: kept
+                     state(tmux="%0", cwd="/mine", session="mine"),
+                     state(tmux="%2", session="gone")], now)
+    assert out == [{"session": "mine", "windows": [{"cwd": "/mine", "benji": None},  # a shell in its place
+                                                   {"cwd": "/src", "benji": None}]},
+                   {"session": "window-1", "windows": [{"cwd": "/loose", "benji": "unknown"}]},
+                   {"session": "benji-2", "socket": "benji", "windows": [{"cwd": "/work", "benji": "new"}]}]

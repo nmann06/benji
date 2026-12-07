@@ -160,5 +160,82 @@ class Answer(unittest.TestCase):
         self.assertIs(answered, True)
 
 
+# Goodnight (benji.routines.request): as Whisper wrote it in the turn log, including the ones
+# that went to Claude and only got "Goodnight, sir." back.
+GOODNIGHT = ["Good night", "Goodnight", "Good night.", "Hey Jarvis, goodnight",
+             "Hey Benji, goodnight", "Thank you. Night Jarvis", "Good night. Hey Jarvis",
+             "Good night. Night Jarvis, good night.", "Good night Hey Jarvis, good night",
+             "Lights off, goodnight", "late, goodnight", "Goodnight, Benji.", "goodnight Benji",
+             "good night sir", "Night night.", "G'night", "gnight", "Nighty night, Benji.",
+             "Okay, thanks, goodnight.", "Turn off the lights, goodnight.",
+             "Alright, goodnight everyone", "It's late, good night", "I'm going to bed."]
+NOT_GOODNIGHT = ["Text Sam goodnight", "What time did I say goodnight?", "Say goodnight to Sam",
+                 "Tell everyone goodnight", "Goodnight, what's the weather tomorrow?",
+                 "Was it a good night?", "Lights on, goodnight", "Set an alarm for tonight",
+                 "Remind me to say goodnight", "Did I say goodnight last night?",
+                 "Good night's sleep", "Goodnight moon", "Lights off", "Thank you", "Hey Jarvis"]
+
+
+class GoodnightMatcher(unittest.TestCase):
+    def test_goodnights(self):
+        for text in GOODNIGHT:
+            with self.subTest(text=text):
+                self.assertEqual(voice.routines.request(text), "night")
+
+    def test_not_goodnights(self):
+        for text in NOT_GOODNIGHT:
+            with self.subTest(text=text):
+                self.assertNotEqual(voice.routines.request(text), "night")
+
+    def test_not_a_cancel_or_thanks(self):
+        for text in GOODNIGHT:
+            with self.subTest(text=text):
+                self.assertFalse(voice.is_cancel(text))
+                self.assertFalse(voice.is_stop(text))
+
+
+class GoodnightAnswer(unittest.TestCase):
+    """_answer runs the goodnight routine (faked) rather than asking Claude."""
+
+    answer = Answer.answer
+
+    def setUp(self):
+        Answer.setUp(self)
+        patches = [mock.patch.object(voice, "_goodnight", return_value=False),
+                   mock.patch.object(voice.alarms, "local_reply", return_value=None),
+                   mock.patch.object(voice.eyesight, "local_reply", return_value=None)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_goodnight(self):
+        for text in ["Good night", "late, goodnight", "Thank you. Night Jarvis"]:
+            with self.subTest(text=text):
+                voice._goodnight.reset_mock()
+                answered, turn = self.answer(text)
+                voice._goodnight.assert_called_once()
+                self.assertIs(answered, False)
+        self.brain.ask.assert_not_called()
+
+    def test_in_the_follow_up_window(self):
+        voice._last_reply = "Go ahead, sir."  # 2026-12-02: "Goodnight" here went to Claude
+        self.answer("Goodnight", follow_up=True)
+        voice._goodnight.assert_called_once()
+        self.brain.ask.assert_not_called()
+
+    def test_mentioning_goodnight_goes_to_claude(self):
+        self.brain.ask.return_value = "Sent."
+        self.answer("Text Sam goodnight")
+        voice._goodnight.assert_not_called()
+        self.assertTrue(self.brain.ask.called)
+
+    def test_goodnight_as_a_text_is_sent(self):
+        voice._texting = "Sam"
+        self.brain.ask.return_value = "Sent."
+        self.answer("Goodnight", follow_up=True)
+        voice._goodnight.assert_not_called()
+        self.assertIn('Text Sam: "Goodnight"', self.brain.ask.call_args[0][0])
+
+
 if __name__ == "__main__":
     unittest.main()

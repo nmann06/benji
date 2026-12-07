@@ -72,8 +72,27 @@ ZOHO_IMAP_HOST = os.getenv("ZOHO_IMAP_HOST", "imappro.zohocloud.ca")
 JOB_DRAFTS = os.getenv("JOB_DRAFTS", "on").lower() != "off"
 OWNER_NAME = os.getenv("OWNER_NAME", "") or ZOHO_USER.partition("@")[0].capitalize() or "me"
 OWNER_AGE = os.getenv("OWNER_AGE", "")  # so the drafts sound their age; empty: left out
-# The owner's other addresses (e.g. a school one forwarded into Gmail): left off job replies
-OWNER_EMAILS = [a.strip() for a in os.getenv("OWNER_EMAILS", "").split(",") if a.strip()]
+OWNER_FULL_NAME = os.getenv("OWNER_FULL_NAME", "")  # e.g. "Nathaniel Mann": so mail to them isn't taken for someone else's
+# The owner's other addresses (e.g. a school one forwarded into Gmail), comma-separated; "@domain"
+# for every address there. Left off job replies; only their emails' attachments can be saved.
+OWNER_EMAILS = [a.strip().lower() for a in os.getenv("OWNER_EMAILS", "").split(",") if a.strip()]
+
+
+def owner_name():
+    """How prompts name the owner: "Nathaniel (Nate) Mann", or just OWNER_NAME."""
+    first, _, rest = OWNER_FULL_NAME.partition(" ")
+    if not OWNER_FULL_NAME:
+        return OWNER_NAME
+    return f"{first} ({OWNER_NAME}) {rest}".strip() if OWNER_NAME and OWNER_NAME != first else OWNER_FULL_NAME
+
+
+def is_owner_address(address):
+    """Whether an email address is one of the owner's (ZOHO_USER, OWNER_EMAILS, their domains)."""
+    address = (address or "").strip().lower()
+    if not address:
+        return False
+    return (address == ZOHO_USER.lower() or address in OWNER_EMAILS
+            or any(a.startswith("@") and address.endswith(a) for a in OWNER_EMAILS))
 TRELLO_KEY = os.getenv("TRELLO_KEY", "")  # from trello.com/power-ups/admin
 TRELLO_TOKEN = os.getenv("TRELLO_TOKEN", "")  # ATTA..., from trello.com/1/authorize
 TRELLO_BOARD = os.getenv("TRELLO_BOARD", "todo")  # main todo board
@@ -126,10 +145,19 @@ ALARM_BEFORE_FIRST_EVENT = int(os.getenv("ALARM_BEFORE_FIRST_EVENT", "30"))
 # window (benji/prewarm.py), so it runs out sooner after the owner is up
 CLAUDE_PREWARM = os.getenv("CLAUDE_PREWARM", "on") == "on"
 CLAUDE_PREWARM_MINUTES = int(os.getenv("CLAUDE_PREWARM_MINUTES", "90"))
+# Auto todos (benji/auto_todo.py): /auto cards on this Trello list are done overnight, within the
+# window, after goodnight, keeping the plan's weekly usage under 100 - reserve x days to the reset
+AUTO_TODOS = os.getenv("AUTO_TODOS", "on") == "on"
+AUTO_TODO_LIST = os.getenv("AUTO_TODO_LIST", "Jarvis todo")
+AUTO_TODO_WINDOW = os.getenv("AUTO_TODO_WINDOW", "0:00-5:00")  # local time, 24-hour
+AUTO_TODO_DAILY_RESERVE = float(os.getenv("AUTO_TODO_DAILY_RESERVE", "12"))  # % per day left
+AUTO_TODO_MINUTES = int(os.getenv("AUTO_TODO_MINUTES", "90"))  # longest one job may run
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "large-v3-turbo")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cuda")  # "cuda" or "cpu"
 WHISPER_THREADS = int(os.getenv("WHISPER_THREADS", "4"))
 WAKE_THRESHOLD = float(os.getenv("WAKE_THRESHOLD", "0.5"))  # 0-1; higher = fewer false wakes
+# openWakeWord's "Hey Jarvis" as a fallback wake word (off: only "Hey Benji" and "Benji").
+WAKE_HEY_JARVIS = os.getenv("WAKE_HEY_JARVIS", "0") == "1"
 # "Hey Benji" and bare "Benji" (benji/wakeword.py): their thresholds come from
 # models/wakeword/thresholds.json (the panel's Wake word page) unless set here.
 WAKE_THRESHOLD_HEY_BENJI = float(v) if (v := os.getenv("WAKE_THRESHOLD_HEY_BENJI")) else None

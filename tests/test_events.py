@@ -477,12 +477,37 @@ class SpokenReports(Hooks):
                 "Benji False wave": "false_wake", "Felswake": "false_wake",
                 "Ghost wake.": "false_wake", "Mr. Wake": "missed_wake"}
         for text, kind in said.items():
-            self.assertEqual(voice.report_request(text), kind, text)
+            self.assertEqual(voice.report_requests(text), [kind], text)
             self.assertFalse(voice.is_cancel(text), text)
         for text in ("I said Hey Benji.", "That's wrong, it's Tuesday.", "Stop.",
                      "Why did you stop the music?", "Cancel my alarm.",
                      "Play False Wave.", "Wake up."):
-            self.assertIsNone(voice.report_request(text), text)
+            self.assertEqual(voice.report_requests(text), [], text)
+
+    def test_several_at_once(self):
+        said = {"You Missheard Me and False Wake": ["misheard", "false_wake"],
+                "False wake and you misheard me.": ["false_wake", "misheard"],
+                "Benji, false wake. Also, wrong answer, thanks.": ["false_wake", "wrong_answer"],
+                "I didn't say stop, and you misheard me": ["stopped_unprompted", "misheard"],
+                "False wake and false wake": ["false_wake"]}
+        for text, kinds in said.items():
+            self.assertEqual(voice.report_requests(text), kinds, text)
+        for text in ("You misheard me and play some music.", "False wake and what's the time?",
+                     "You misheard me, I said Tuesday."):
+            self.assertEqual(voice.report_requests(text), [], text)
+
+    def test_several_are_saved_and_noted_together(self):
+        utterance = mock.Mock(seconds=1.0)
+        utterance.transcribe.return_value = ("You misheard me and false wake.", 0.0, 0.0)
+        spoken = []
+        with mock.patch.object(voice, "_speak", lambda mic, texts, **kw: spoken.extend(texts)), \
+                mock.patch.object(voice, "save_report") as save, \
+                mock.patch.object(voice.alarms, "ringing", return_value=False):
+            answered = voice._answer(mock.Mock(), None, utterance, False, mock.Mock())
+        self.assertEqual(save.call_args_list, [mock.call("misheard", "You misheard me and false wake."),
+                                               mock.call("false_wake", "You misheard me and false wake.")])
+        self.assertEqual(spoken, ["Both noted."])
+        self.assertIs(answered, False)
 
     def test_missed_wake_leaves_out_the_wake_that_worked(self):
         events.start()
@@ -514,6 +539,49 @@ class SpokenReports(Hooks):
         self.assertEqual(spoken, ["Noted."])
         self.assertIs(answered, False)
 
+
+    def test_sounds_like_a_report(self):
+        for text in ("False week.", "Falls week", "Hey Benji, false weak", "Falsewick",
+                     "False walk.", "Force wake.", "Report a false week"):
+            self.assertEqual(voice.report_requests(text), [], text)
+            self.assertEqual(voice.report_maybe(text), "false_wake", text)
+        for text in ("False week starts Monday", "What week is it?", "Play Fall Week."):
+            self.assertIsNone(voice.report_maybe(text), text)
+
+    def answer(self, *said, gap=0.0):
+        """_answer each of said in turn: [(what Benji said, its answer)] and the save_report mock."""
+        out = []
+        with mock.patch.object(voice, "save_report") as save, \
+                mock.patch.object(voice.alarms, "ringing", return_value=False), \
+                mock.patch.object(voice, "_confirming", None), \
+                mock.patch.object(voice, "_last_reply", None):
+            for i, text in enumerate(said):
+                spoken = []
+                utterance = mock.Mock(seconds=1.0)
+                utterance.transcribe.return_value = (text, 0.0, 0.0)
+                with mock.patch.object(voice, "_speak",
+                                       lambda mic, texts, **kw: (spoken.extend(texts), (None, False))[1]), \
+                        mock.patch.object(voice.time, "monotonic", return_value=i * gap):
+                    answered = voice._answer(mock.Mock(), None, utterance, i > 0, mock.Mock())
+                out.append((spoken, answered))
+        return out, save
+
+    def test_asks_then_a_yes_saves_it(self):
+        out, save = self.answer("False week.", "Yes.")
+        self.assertEqual(out, [(["Do you mean false wake?"], True), (["Noted."], False)])
+        save.assert_called_once_with("false_wake", "False week.")
+
+    def test_asks_then_a_no_ends_it(self):
+        out, save = self.answer("False week.", "No.")
+        self.assertEqual(out, [(["Do you mean false wake?"], True), ([], False)])
+        save.assert_not_called()
+
+    def test_a_late_yes_isnt_an_answer(self):
+        with mock.patch.object(voice.local_task, "answer", wraps=voice.local_task.answer) as yes, \
+                mock.patch.object(voice, "is_cancel", return_value=True):
+            out, save = self.answer("False week.", "Yes.", gap=voice.CONFIRM_SECONDS + 1)
+        save.assert_not_called()
+        yes.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

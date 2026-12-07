@@ -14,7 +14,7 @@ morning briefing. That's the one proactive put together before the alarm and pos
 together (and posted) now. Then how a delayed project that ran overnight went, if one did.
 
 The voice loop (benji/voice.py) runs them; in Discord, "goodnight" and "good morning" do the
-same without the talking.
+same without the talking. Goodnight also lets tonight's auto todos run (benji/auto_todo.py).
 """
 
 import logging
@@ -23,7 +23,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import datetime, timedelta
 
-from benji import alarms, proactive, project
+from benji import alarms, auto_todo, proactive, project
 from benji.tools import dnd, kasa, tracker
 from benji.tools.clock import TZ
 
@@ -55,10 +55,22 @@ def alarm_stopped(alarm):
 # weather" still goes to Claude.
 _FILLER = r"(?:hey |ok |okay |jarvis |benji |well |)*"
 _END = r"(?: jarvis| benji| sir| then| everyone| all)*"
-_NIGHT = re.compile(_FILLER + r"(?:good ?night|night night|nighty night|night|"
-                    r"(?:i m |im |i am )?(?:going|off|heading) to (?:bed|sleep)|"
-                    r"time (?:for|to go to) bed|bedtime)" + _END)
 _MORNING = re.compile(_FILLER + r"(?:good ?morning|morning)" + _END)
+# Goodnight is often said twice, around a thanks or the wake word, or with the lights (which it
+# turns off anyway): "Thank you. Night Jarvis", "Good night Hey Jarvis, good night", "Lights
+# off, goodnight". "late" and "to" are a misheard "hey" ("late, goodnight"). Anything else in
+# it ("text Sam goodnight", "what time did I say goodnight") still goes to Claude.
+_NIGHT_SAID = (r"(?:good ?night|good ?nite|g ?night|nite|night night|nighty night|night|"
+               r"(?:i m |im |i am )?(?:going|off|heading) to (?:bed|sleep)|"
+               r"time (?:for|to go to) bed|bedtime)")
+_LIGHTS = (r"(?:(?:turn|switch) off (?:the |all the |all |my )?lights?|"
+           r"(?:(?:turn|switch) )?(?:the |all the |all |my )?lights? off)")
+_NIGHT_LEAD = (r"(?:hey|hi|ok|okay|yo|jarvis|benji|well|so|right|alright|all right|oh|um|uh|"
+               r"and|thank you|thanks|cheers|to|late|it s late|" + _LIGHTS + ")")
+_NIGHT_TAIL = (r"(?:(?:hey |hi |ok |okay )?(?:jarvis|benji)|sir|then|everyone|all|and|"
+               r"thank you|thanks|" + _LIGHTS + ")")
+_NIGHT_ONCE = rf"(?:{_NIGHT_LEAD} )*{_NIGHT_SAID}(?: {_NIGHT_TAIL})*"
+_NIGHT = re.compile(rf"{_NIGHT_ONCE}(?: {_NIGHT_ONCE})*")
 
 
 def request(text):
@@ -146,6 +158,7 @@ def goodnight(channel):
     the voice would only post it). Before the bed-by time, it ticks that goal in the habit
     tracker (in the background)."""
     tracker.goodnight_said()
+    auto_todo.goodnight_said()  # tonight's auto todos may run
     lights = kasa.switch_all("off")
     now = datetime.now(TZ)
     reply = "Goodnight, sir."

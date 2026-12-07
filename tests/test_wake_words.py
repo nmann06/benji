@@ -58,7 +58,7 @@ class FakeModel:
     per block (0 for any phrase left out)."""
 
     def __init__(self, files):
-        self.names = [*files, wakeword.MODEL]
+        self.names = [*files] + ([wakeword.MODEL] if config.WAKE_HEY_JARVIS else [])
         self.next = []
         self.resets = 0
 
@@ -71,7 +71,7 @@ class FakeModel:
 
 
 class Models(unittest.TestCase):
-    """A temp models/wakeword, hey_jarvis at 0.5, and fake openWakeWord models."""
+    """A temp models/wakeword, hey_jarvis on at 0.5, and fake openWakeWord models."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ww")
@@ -89,6 +89,7 @@ class Models(unittest.TestCase):
                         mock.patch.object(wakeword, "download_models"),
                         mock.patch.object(wakeword, "_build", build),
                         mock.patch.object(wakeword, "RELOAD_SECONDS", 0.0),
+                        mock.patch.object(config, "WAKE_HEY_JARVIS", True),
                         mock.patch.object(config, "WAKE_THRESHOLD", 0.5),
                         mock.patch.object(config, "WAKE_THRESHOLD_HEY_BENJI", None),
                         mock.patch.object(config, "WAKE_THRESHOLD_BENJI", None)):
@@ -141,6 +142,15 @@ class Thresholds(Models):
         (self.dir / "thresholds.json").write_text("{not json")
         with self.assertLogs("benji.wakeword", "WARNING"):
             self.assertEqual(wakeword.thresholds()["benji"], 0.8)
+
+    def test_hey_jarvis_off(self):
+        self.install("hey_benji", "benji", thresholds={"hey_benji": 0.5, "benji": 0.8})
+        with mock.patch.object(config, "WAKE_HEY_JARVIS", False):
+            self.assertEqual(wakeword.thresholds(), {"hey_benji": 0.5, "benji": 0.8})
+            word = self.word()
+            self.assertEqual(word.describe(), "Hey Benji (0.50), Benji (0.80)")
+            self.assertEqual(self.feed(word, [{"hey_jarvis": 0.99}]), [None])
+            self.assertIsNotNone(self.feed(word, [{"hey_benji": 0.6}])[0])
 
     def test_bare_benji_never_needs_less_than_hey_benji(self):
         self.install(thresholds={"hey_benji": 0.7, "benji": 0.4})
@@ -377,6 +387,24 @@ class Recording(Models):
             self.assertEqual(events._recording, [])  # nothing kept past the limit
             self.assertFalse(events.recording())
 
+
+class NothingToLoad(unittest.TestCase):
+    def test_no_model_rather_than_every_bundled_one(self):
+        # Given no models, openWakeWord loads all it ships with (Alexa, Hey Mycroft, ...).
+        with mock.patch.object(config, "WAKE_HEY_JARVIS", False):
+            self.assertIsNone(wakeword._build({}))
+
+    def test_vosk_alone_when_no_benji_model_and_hey_jarvis_off(self):
+        with mock.patch.object(config, "WAKE_HEY_JARVIS", False), \
+                mock.patch.object(wakeword, "model_files", return_value={}), \
+                mock.patch.object(wakeword.WakeWord, "_make_stopgap") as stopgap:
+            stopgap.return_value.phrases = {"hey_benji", "benji"}
+            stopgap.return_value.heard.return_value = None
+            word = wakeword.WakeWord()
+            self.assertIsNone(word._model)
+            self.assertIsNone(word.heard(np.zeros(audio.BLOCK, dtype=np.int16)))
+            word.reset()
+            self.assertEqual(word.describe(), "Vosk standing in for Hey Benji, Benji")
 
 if __name__ == "__main__":
     unittest.main()

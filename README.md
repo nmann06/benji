@@ -16,6 +16,17 @@ The Benji Panel is the app for setting up and improving Benji: connect each serv
 settings, report problems with audio, and see logs and stats. It runs as the `benji-panel`
 service. Install and setup: [docs/setup.md](docs/setup.md); how it works: docs/panel-api.md.
 
+### Health
+
+The panel's Health page shows whether everything Benji depends on is up: its services and
+timers, its own background loop (Discord and voice included), every set-up service's Setup-page
+test, Tailscale, disk space and the machine checks, plus other Tailscale devices for
+information. Benji scans every 10 minutes (`benji/health.py`) and posts in #benji when something
+has been down two scans in a row, and again when it's back. Benji can't report itself being
+down, so the panel watches the Benji service, its background loop and its Discord bot every 10
+minutes and posts "Benji is down" / "Benji is back" in #benji without the bot. Run a scan by
+hand: `.venv/bin/python -m benji.health`.
+
 ## Wake words
 
 "Hey Benji" and bare "Benji" wake it; bare "Benji" needs a higher score. "Hey Jarvis" still works
@@ -386,8 +397,8 @@ screen of its own, BENJI in blue where Claude Code has its orange mascot, and bl
 Claude Code is orange (the spinner, thinking, modes, dialogs). `benji -c` continues the last
 conversation in that folder, `benji -r` picks one (`benji -r <id>` resumes that one). It starts
 in auto mode (`--mode default`, or `BENJI_MODE`, for another). On the Windows laptop, `benji`
-runs it there, copied from hyde by `benji --update`, and `benji --hyde` opens it on hyde over
-ssh (docs/terminal.md).
+from the home folder opens it on hyde over ssh; from any other folder it runs on the laptop,
+copied from hyde by `benji --update` (`--hyde` / `--here` choose either way; docs/terminal.md).
 
 The answers are Claude Code's own: the window runs the real `claude` headless (`claude -p`,
 stream-json both ways, on the Pro login), so every tool, MCP server (the Benji one included),
@@ -492,6 +503,7 @@ KEY VALUE`, `restart`), which never shows a secret's value. Do not disturb is th
 | `CLAUDE_PREWARM` / `CLAUDE_PREWARM_MINUTES` | `on` / `90` | Before every alarm, start the Claude plan's usage window with one tiny Claude Code prompt (see Alarms) |
 | `EYESIGHT_MINUTES` | `20` | How often eyesight mode says "Eyesight." (see Eyesight mode) |
 | `PROJECT_MODEL` | `sonnet` | Claude Code model for project mode (`opus` uses up the plan faster) |
+| `AUTO_TODOS`, `AUTO_TODO_LIST`, `AUTO_TODO_WINDOW`, `AUTO_TODO_DAILY_RESERVE`, `AUTO_TODO_MINUTES` | `on`, `Jarvis todo`, `0:00-5:00`, `12`, `90` | Overnight `/auto` Trello cards (see Auto todos) |
 | `WHISPER_MODEL` | `large-v3-turbo` | `tiny.en` / `base.en` / `small.en` for CPU |
 | `WHISPER_DEVICE` | `cuda` | `cpu` uses int8 and `WHISPER_THREADS` |
 | `PIPER_VOICE` | `models/piper/en_GB-alan-medium.onnx` | |
@@ -601,6 +613,39 @@ alerts, below; quiet in do not disturb) says "The 353 prelab local task is finis
 
 It uses the Pro plan's usage like any other Benji window. `LOCAL_TASK_WINDOW` (default
 `~/benji-wrapper/benji-code`) and `LOCAL_TASK_FOLDER` (default `~`) change where it runs.
+
+## Auto todos
+
+Cards on the "Jarvis todo" Trello list (main board) whose title starts with `/auto` are jobs
+Benji does by itself overnight (`benji/auto_todo.py`): "/auto make the wrapper remember its
+scroll position", with any detail in the card's description.
+
+- **When:** from midnight to 5 am, and only on a night you've said goodnight to Benji (the
+  goodnight routine ran, so not one held back for homework; any goodnight from noon on counts
+  for that night). It's remembered in `data/goodnight.json`, so a restart doesn't forget it.
+- **Usage cap:** before each job, and every 5 minutes while one runs, Benji reads the plan's
+  weekly usage the way the Benji window does (Claude Code's own `get_usage`, free:
+  `python -m benji.plan_usage` prints it). It must stay under 100 − 12 × the days left until
+  the weekly reset, counted to the minute rather than in whole days (3 days left: 64%; 3½: 58%).
+  At or over it, a job running is stopped and nothing more starts that night.
+- **How:** one at a time, top of the list first: `claude -p` on your plan (never the API key),
+  in the home folder, in auto permission mode with nobody to answer (anything that would ask
+  is refused), with the local task instructions (above) plus rules of its own: nothing
+  outward-facing (no sending email, texts or messages, no git commit or push, no purchases or
+  sign-ups; drafts only), nothing that makes a sound or turns on a light, and Benji left
+  running. The worst of those tools are refused outright too. Each job gets 90 minutes at most,
+  and is stopped 5 minutes before 5 am. A running job keeps the nightly restart off.
+- **Results:** in #benji when each starts, every half hour while it works, and when it ends;
+  the result is also commented on the card. Done: the card moves to Done. Not done: the card
+  stays, with a comment saying why. Each job's session is kept: `benji -r <id>` from the home
+  folder (the id is in the comment) reopens it. A card is tried once a night; one that was
+  stopped (usage, time, a failure, a restart) is tried again on later nights, three tries in
+  all, and one the job said it couldn't do waits until you change the card.
+- **Settings** (Auto todos, on the settings page): `AUTO_TODOS` (on), `AUTO_TODO_LIST`
+  ("Jarvis todo"; "Benji todo" is found too), `AUTO_TODO_WINDOW` (0:00-5:00),
+  `AUTO_TODO_DAILY_RESERVE` (12, the % kept per day left) and `AUTO_TODO_MINUTES` (90).
+  `python -m benji.auto_todo` says what it would do now, and why, without starting anything.
+  What it has tried is kept in `data/auto-todos.json`.
 
 ## Alarms
 
@@ -713,6 +758,16 @@ ask is still answered as usual: "Hey Benji" out loud, chimes, replies, follow-up
 Discord in Discord, and the terminal (spoken too with `benji -a`). Claude can also turn it
 on for a while with the `do_not_disturb` tool ("no notifications for an hour"). The state is in
 `data/dnd.json`, so it lasts through a restart.
+
+## @benji in email
+
+Write `@benji` and a request in an email of your own (to anyone, to yourself, or above a
+forward) and Benji does it, with that email in front of it: "@benji put this on my calendar",
+"@benji save the attachment", "@benji draft a reply saying I'll be there". What it did is
+posted in #benji; it doesn't email anyone. Only your own emails count (sent from your Gmail or
+Zoho, or from one of your addresses and verified by the receiving server), and only when @benji
+is in what you wrote, not in the quoted part. It looks every minute, at emails up to two hours
+old (`benji/summons.py`; others can add more places to write @benji, through `answer()`).
 
 ## Intake
 

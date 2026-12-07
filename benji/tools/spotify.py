@@ -371,13 +371,18 @@ def _remote_duck(on):
         log.info("music on %s turned down %d%% -> %d%%", device.get("name"), volume, ducked)
         return
     if saved.get("paused"):
-        # Still paused where Benji paused it: play on. Playing again, or moved, is the owner's doing.
-        if same and not state.get("is_playing"):
-            _call("PUT", "/me/player/play", timeout=REMOTE_TIMEOUT, params={"device_id": saved["id"]})
-            log.info("music on %s resumed", saved["name"])
-        else:
-            log.info("music on %s left as it is: played or moved while Benji talked", saved["name"])
+        # Playing again (there or elsewhere) is the owner's doing; otherwise play on where Benji
+        # paused it. An iPhone paused for more than about 5 s drops out as the active device
+        # (no player, or another idle one): that still gets resumed, by its id. Forgotten first
+        # either way, so a failed resume isn't retried at some later wake.
         REMOTE_DUCK_FILE.unlink(missing_ok=True)
+        if state.get("is_playing"):
+            log.info("music on %s left as it is: played on %s while Benji talked", saved["name"],
+                     device.get("name"))
+            return
+        _call("PUT", "/me/player/play", timeout=REMOTE_TIMEOUT, params={"device_id": saved["id"]})
+        log.info("music on %s resumed%s", saved["name"], "" if same else
+                 f" (Spotify's active device was {device.get('name') or 'none'})")
         return
     # Still where Benji put it, or already back where it was (a device can be slow to report
     # the new volume): put it back. Anything else is the owner's doing, so it's left alone.

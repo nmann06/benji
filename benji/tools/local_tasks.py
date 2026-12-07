@@ -11,7 +11,11 @@ from benji.tools import asker, tool
       "OneDrive (class work) or Google Drive. Use it when the owner asks you to actually do a "
       "job rather than tell them something: homework (\"do my 353 prelab\", \"finish the lab "
       "report\", \"solve assignment three\"), writing a report, essay or document, coding "
-      "something, working on files. Not for anything you can answer or do yourself with your "
+      "something, working on files. Also when the owner reports a problem with Benji itself that \
+your tools can't explain or fix (\"why did you send me that 10 times\", \"the lights command \
+isn't working\", \"you keep mishearing me\"): the local task looks into Benji's code and logs \
+on this computer and fixes it (put what you can already see, such as the repeated messages, \
+in the request). Not for anything you can answer or do yourself with your "
       "other tools (what's due, the calendar, a quick explanation or sum, an email draft, a "
       "note, a todo, a timer), not when they ask for a project or are telling you how to start "
       "one you're setting up (start_project), and not for work on the project that's open "

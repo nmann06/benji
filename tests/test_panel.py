@@ -697,7 +697,8 @@ class Reports(Panel):
         context = (await self.press("false_wake"))["context"]
         self.assertEqual([t["heard"] for t in context["turns"]],
                          ["turn 2", "turn 3", "turn 4", "turn 5", "turn 6"])
-        self.assertEqual(set(context["turns"][0]), {"time", "heard", "reply", "outcome", "age_s"})
+        self.assertEqual(set(context["turns"][0]),
+                         {"time", "heard", "reply", "outcome", "audio_s", "age_s"})
         self.assertIsNone(context["prompt"])
 
     async def test_hooks_not_live(self):

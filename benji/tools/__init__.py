@@ -68,8 +68,8 @@ def warm_up():
 
 # Import the tool modules so their @tool decorators run.
 from benji.tools import (clock, gmail, icloud_calendar, notes, sheets, system,  # noqa: E402,F401
-                          assessments, local_tasks, onedrive, onq, projects, spotify, timers,
-                          dnd, kasa, tracker, trello, volume, weather)
+                          assessments, conversations, local_tasks, onedrive, onq, projects, spotify,
+                          timers, dnd, kasa, tracker, trello, volume, weather)
 from benji import extras  # noqa: E402
 
 extras.load_tools()  # and any in the gitignored private/ (benji/extras.py)

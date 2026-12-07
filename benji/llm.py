@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import anthropic
 import httpx2
@@ -20,7 +21,8 @@ from benji.tools.clock import get_time_and_date
 log = logging.getLogger(__name__)
 
 SYSTEM = """You are Benji, a personal assistant running on a laptop in your owner's home in \
-Kingston, Ontario. Your owner is an electrical engineering student.
+Kingston, Ontario. Your owner, {owner}, is an electrical engineering student; email to or from \
+them is the owner's own.
 
 {style}
 
@@ -36,13 +38,17 @@ again: "say that again" means repeat what you said, not what you did. Tests, qui
 midterms and exams all mean the same thing: for any of them use get_tests, start with its \
 summary ("Next week you have two quizzes and one test."), then give each with its day and \
 time. "My next midterm" (or quiz, or test) is simply the earliest one, whatever it is called. Give when things start, never when they end, unless asked. If no tool can do what \
-was asked, say so instead of guessing. Alarms are not yours: you cannot set, list, cancel or \
+was asked, say so instead of guessing. Don't assume what you don't know (who someone is, what \
+they meant, why something happened): say what you do know, and that you're not sure if it matters. Alarms are not yours: you cannot set, list, cancel or \
 stop them and must never say you have; if asked, say the owner can tell Benji directly, \
 for example "set an alarm for seven thirty". Do not include internal or system XML tags in your response."""
 
 STYLES = {
     "voice": """You are speaking: everything you write is converted to speech, so:
-- Reply in one or two short spoken sentences unless asked for more.
+- Keep it short: one short sentence, or a few words when that's enough ("Done, sir.", "Nine \
+degrees and cloudy."); a second sentence only when the answer needs it, more only if asked. No \
+pleasantries, sign-offs or offers of more help ("I'll be here when you need me", "Let me know \
+if...").
 - Plain words only: no markdown, lists, emoji, URLs or symbols. Write numbers and units the way \
 you would say them, e.g. "nine degrees" not "9°C". Say times the way a clock reads: "twelve \
 thirty", "five thirty", "eight fifteen", "nine o'clock"; never "half past", "quarter to" or "noon", \
@@ -65,13 +71,26 @@ or "I am tired in Chinese is 我很累." Never reply with the characters alone, 
 phrase, a repeated question or when earlier replies did. Chinese itself is always in simplified \
 characters, with no pinyin, romanization, "pronounced ...", brackets or quotes: the voice says it.""",
     "discord": """You are chatting with the owner in Discord direct messages. Keep replies short \
-and conversational, like a text message. Light Discord markdown (bold, bullet lists) is fine \
+and conversational, like a text message: a sentence or two unless asked for more or the answer \
+is a list, with no sign-offs or offers of more help. Light Discord markdown (bold, bullet lists) is fine \
 when it helps; no headings. The owner can't read Chinese characters: whenever you write \
 any, put its pinyin with tone marks beside it, for example 邻居 (línjū).""",
     "terminal": """The owner is typing to you in a terminal on one of their laptops. Reply in \
-plain text, short and direct, with no markdown; short lists one item per line are fine. The \
+plain text, short and direct, with no markdown or sign-offs; short lists one item per line are fine. The \
 owner can't read Chinese characters: whenever you write any, put its pinyin with tone marks \
 beside it, for example 邻居 (línjū).""",
+    "text": """The owner wrote to you in a text message chat on their phone, starting it with \
+@benji. Your reply goes back into that same chat, starting "Benji:", and everyone in the chat \
+can read it (a group chat, or the person they're texting), unless it's their chat with \
+themselves. Reply like a text: plain words, a sentence or two unless asked for more, no \
+markdown, headings or sign-offs. Don't put the owner's private things (their email, calendar \
+details, other conversations, notes) in a chat with other people unless they clearly asked you \
+to share them there. Sending other texts isn't possible from here: tell them to ask by voice or \
+in Discord. The owner can't read Chinese characters: whenever you write any, put its pinyin \
+with tone marks beside it, for example 邻居 (línjū).""",
+    "email": """The owner wrote @benji in an email of their own: a task about that email, which \
+is shown to you. Do it with your tools, then reply with a short plain-text note of what you did \
+(or why you couldn't), posted to them in Discord. No markdown headings or sign-offs.""",
     "claude": """These messages come from another Claude assistant that the owner is using on \
 one of their devices, through your MCP connection, not from the owner directly. Reply in plain \
 text with everything it needs to pass on or act on: complete details (dates, times, names, \
@@ -97,6 +116,37 @@ related question such as "and tomorrow?") or is a request you can help with, suc
 about their schedule, courses, email or todos, answer it normally. If it sounds like \
 conversation with someone else, reply with exactly {IGNORE} and nothing else. Never mention the \
 wake word or say whether it was meant for you."""
+
+# Why Benji sends things unprompted (see benji/proactive.py), for "why did you send that?".
+SENT_NOTE = """Lately you sent the owner these yourself, unprompted (oldest first; not shown \
+before in this conversation):
+{sent}
+If they ask about "that", "this notification" or why it was sent, or to repeat it, they most \
+likely mean the latest of these. What you send on your own: the morning briefing; reminders of \
+tests (4 days, 2 days, 1 day and 2 hours before) and of other due work (2 days and 1 day \
+before) from the calendar; OnQ reminders of unsubmitted assignments and OnQ quizzes (2 days, 1 \
+day, then 1 hour, 30 and 10 minutes before); Trello todo reminders (9 am and 5 pm from the day \
+before they're due, 2 hours before a due time, daily once overdue); new email you judged worth \
+a ping (the reason is under the subject); job email replies drafted in Zoho; todos and events \
+picked out of OnQ, email and texts and added by themselves; syllabus due dates; battery \
+alerts; timers and alarms; messages from Claude Code sessions; project updates; and records \
+of things you did with a tool (📅 event added, 📊 sheet row, ✉️ draft saved, 📝 note saved)."""
+SENT_SHOWN = 10  # at most this many, from the last SENT_HOURS
+SENT_HOURS = 24
+# What the owner and Benji said on the other channels, so "send me that link" in Discord after
+# asking by voice makes sense. Their latest OTHERS_SHOWN, from the last OTHERS_HOURS.
+OTHERS_NOTE = """Meanwhile, on your other channels (the same owner; oldest first):
+{said}
+They may refer to these here."""
+OTHERS_SHOWN = 8
+OTHERS_HOURS = 12
+CHANNELS = {"voice": "by voice", "discord": "in Discord", "terminal": "in the terminal",
+            "text": "by text message (@benji)", "email": "by email (@benji)",
+            "claude": "from a Claude session on the owner's devices"}
+# A new conversation (after a restart, the nightly reboot included) starts with its channel's
+# exchanges from the last EARLIER_HOURS, at most EARLIER_TURNS of them, from the log.
+EARLIER_HOURS = 12
+EARLIER_TURNS = 20
 
 
 def _thinking():
@@ -128,8 +178,10 @@ class Brain:
         # already did (otherwise it may redo an action, like adding the same event twice). With
         # thinking on, only the question and final reply are kept: thinking blocks are tied to
         # the exact history, so replaying them after trimming old turns could be rejected.
-        self._history = []
+        self._history = self._earlier()
         self._lock = threading.Lock()  # prewarm() trims it from another thread
+        self._sent_seen = 0  # notify's number of the last unprompted message shown to Claude
+        self._others_seen = 0  # learn's number of the last exchange looked at for _others
 
     def _refresh_system(self):
         """The persona, reply style and lessons from the owner's feedback (benji.learn), rebuilt
@@ -138,7 +190,8 @@ class Brain:
         if version == self._lessons:
             return
         lessons = learn.instructions(self.style)
-        text = SYSTEM.format(style=STYLES[self.style]) + (f"\n\n{lessons}" if lessons else "")
+        text = (SYSTEM.format(style=STYLES[self.style], owner=config.owner_name())
+                + (f"\n\n{lessons}" if lessons else ""))
         self._system = [{"type": "text", "text": text, "cache_control": CACHE}]
         self._lessons = version
 
@@ -195,7 +248,9 @@ class Brain:
         records each request and tool call. context is a note for this turn only (e.g. which
         project is open)."""
         # A Claude session's timers are posted: the owner may be away from the laptop.
-        token = notify.channel.set("discord" if self.channel in ("claude", "terminal") else self.channel)
+        token = notify.channel.set("discord" if self.channel in ("claude", "terminal", "text", "email")
+                                   else self.channel)
+        source = notify.source.set(id(self))
         asker = tools.asker.set(self.channel)
         tools.turn += 1
         trace = {"said": [], "tools": []}  # for learning mode
@@ -203,9 +258,10 @@ class Brain:
             reply = self._ask(text, follow_up, on_text, timing, on_tool, trace, context)
         finally:
             notify.channel.reset(token)
+            notify.source.reset(source)
             tools.asker.reset(asker)
         learn.log_exchange(self.channel, text, reply, trace["said"], trace["tools"], follow_up)
-        if self.style in ("discord", "terminal") and reply:
+        if self.style in ("discord", "terminal", "text") and reply:
             reply = mandarin.annotate(reply)  # pinyin beside any characters the model left bare
         return reply
 
@@ -225,6 +281,10 @@ class Brain:
         # user turn, so it (and the follow-up note) can't read as the owner's words.
         note = (f"It is now {get_time_and_date()} (local time); no tool is needed for the "
                 "current time or date.")
+        if said := self._others():
+            note += "\n\n" + OTHERS_NOTE.format(said=said)
+        if sent := self._unprompted():
+            note += "\n\n" + SENT_NOTE.format(sent=sent)
         if context:
             note += "\n\n" + context
         if follow_up:
@@ -299,17 +359,64 @@ class Brain:
         return reply
 
 
+    def _unprompted(self):
+        """What Benji sent unprompted since this conversation last heard (not by its own
+        tools), one line each, or "". Marked seen: it goes in this turn's note, which stays in
+        the history."""
+        new = notify.sent_since(self._sent_seen)
+        self._sent_seen = new[-1]["n"] if new else self._sent_seen
+        recent = time.time() - SENT_HOURS * 3600
+        new = [e for e in new if e["source"] != id(self) and e["at"] > recent][-SENT_SHOWN:]
+        return "\n".join(f"- {_clock(e['at'])}, {e['where']}: "
+                         + e["text"][:1500].replace("\n", "\n  ") for e in new)
+
+    def _earlier(self):
+        """This channel's exchanges from the log (from before a restart), as history turns."""
+        since = time.time() - EARLIER_HOURS * 3600
+        found = [r for r in learn.exchanges_since(0) if r["channel"] == self.channel
+                 and r.get("heard") and r.get("reply") and _when(r) > since][-EARLIER_TURNS:]
+        return [[{"role": "user", "content": r["heard"]},
+                 {"role": "system", "content": f"(An earlier exchange, {_clock(_when(r))}.)"},
+                 {"role": "assistant", "content": r["reply"]}] for r in found]
+
+    def _others(self):
+        """What was said on the other channels since this conversation last looked, one line
+        each, or ""."""
+        new = learn.exchanges_since(self._others_seen)
+        self._others_seen = new[-1]["n"] if new else self._others_seen
+        since = time.time() - OTHERS_HOURS * 3600
+        new = [r for r in new if r["channel"] != self.channel and r.get("heard") and r.get("reply")
+               and _when(r) > since][-OTHERS_SHOWN:]
+        return "\n".join(
+            f"- {_clock(_when(r))}, {CHANNELS.get(r['channel'], r['channel'])}: "
+            f"{'it asked' if r['channel'] == 'claude' else 'the owner'}: {r['heard'][:400]!r}; "
+            f"you: {r['reply'][:600]!r}" for r in new)
+
     def remember(self, text, reply):
-        """Add an exchange handled without Claude (the yes to "Local task, sir?"), so it knows."""
+        """Add an exchange handled without Claude (lights, alarms, the yes to "Local task,
+        sir?"), so it knows, and log it, so the other channels and a restart know too."""
         with self._lock:
             self._history.append([{"role": "user", "content": text},
                                   {"role": "assistant", "content": reply}])
+        learn.log_exchange(self.channel, text, reply, [reply], [], local=True)
 
     def forget_last(self):
         """Drop the last exchange from the history (Benji's "Say please.": Claude copied it)."""
         with self._lock:
             if self._history:
                 self._history.pop()
+
+
+def _when(record):
+    """A logged exchange's time, as epoch seconds (0 if it has none)."""
+    try:
+        return datetime.fromisoformat(record["time"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def _clock(epoch):
+    return time.strftime("%a %H:%M", time.localtime(epoch))
 
 
 class _Race:

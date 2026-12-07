@@ -1,5 +1,6 @@
 """Wake word detection: "Hey Benji" and bare "Benji" (custom openWakeWord models, bare "Benji"
-needing a higher score), and openWakeWord's hey_jarvis model as the fallback.
+needing a higher score), and openWakeWord's hey_jarvis model as the fallback when
+WAKE_HEY_JARVIS=1.
 
 The Benji models are trained elsewhere and installed as models/wakeword/<phrase>.onnx, with
 each phrase's threshold in models/wakeword/thresholds.json (WAKE_THRESHOLD_HEY_BENJI and
@@ -29,7 +30,7 @@ from benji import audio, config, events
 
 log = logging.getLogger("benji.wakeword")
 
-MODEL = "hey_jarvis"  # openWakeWord's own model: the fallback wake word
+MODEL = "hey_jarvis"  # openWakeWord's own model: the fallback wake word (config.WAKE_HEY_JARVIS)
 PHRASES = ("hey_benji", "benji")  # the Benji models, models/wakeword/<phrase>.onnx
 LABELS = {"hey_benji": "Hey Benji", "benji": "Benji", MODEL: "Hey Jarvis"}
 MODELS = config.ROOT / "models" / "wakeword"
@@ -82,13 +83,16 @@ def thresholds():
         except (TypeError, ValueError):
             limits[phrase] = DEFAULT_THRESHOLDS[phrase]
     limits["benji"] = max(limits["benji"], limits["hey_benji"])
-    limits[MODEL] = config.WAKE_THRESHOLD
+    if config.WAKE_HEY_JARVIS:
+        limits[MODEL] = config.WAKE_THRESHOLD
     return limits
 
 
 def _build(files):
-    return Model(wakeword_models=[str(path) for path in files.values()] + [MODEL],
-                 inference_framework="onnx")
+    """The openWakeWord model for files (plus hey_jarvis if it's on), or None if there's nothing
+    to load: given no models, openWakeWord would load every one it ships with."""
+    names = [str(path) for path in files.values()] + ([MODEL] if config.WAKE_HEY_JARVIS else [])
+    return Model(wakeword_models=names, inference_framework="onnx") if names else None
 
 
 # The stand-in
@@ -199,7 +203,8 @@ class VoskWake:
 
 class WakeWord:
     def __init__(self):
-        download_models([MODEL])  # no-op once the model files are downloaded
+        if config.WAKE_HEY_JARVIS:
+            download_models([MODEL])  # no-op once the model files are downloaded
         self._stamp = _stamp()
         self._files = model_files()
         self._model = _build(self._files)
@@ -216,8 +221,9 @@ class WakeWord:
         log.info("wake words: %s", self.describe())
 
     def describe(self):
-        parts = [f"{LABELS[p]} ({self._limits[p]:.2f})" for p in self._files] + \
-            [f"{LABELS[MODEL]} ({self._limits[MODEL]:.2f})"]
+        parts = [f"{LABELS[p]} ({self._limits[p]:.2f})" for p in self._files]
+        if config.WAKE_HEY_JARVIS:
+            parts.append(f"{LABELS[MODEL]} ({self._limits[MODEL]:.2f})")
         if self._stopgap:
             parts.append("Vosk standing in for " + ", ".join(
                 LABELS[p] for p in PHRASES if p in self._stopgap.phrases))
@@ -250,7 +256,7 @@ class WakeWord:
             stamp, files, model, stopgap = self._next
             self._next = None
             self._stamp = stamp
-            if model is not None:
+            if files is not None and (model is not None or not files):
                 self._model, self._files, self._stopgap = model, files, stopgap
             if files is not None:
                 self._limits = thresholds()
@@ -293,7 +299,8 @@ class WakeWord:
 
     def reset(self):
         """Forget the audio heard so far, so it can't count towards the next detection."""
-        self._model.reset()
+        if self._model:
+            self._model.reset()
         if self._stopgap:
             self._stopgap.reset()
         self.preroll = deque(maxlen=PREROLL_BLOCKS)
@@ -308,10 +315,12 @@ class WakeWord:
             log.exception("checking for new wake word models failed")
         self.preroll.append(block)
         self._recent.append(block)
-        scores = {name: float(s) for name, s in self._model.predict(block).items()}
+        scores = {name: float(s) for name, s in self._model.predict(block).items()} \
+            if self._model else {}
         limits = {name: self._limits.get(name, config.WAKE_THRESHOLD) for name in scores}
-        lead = max(scores, key=lambda name: scores[name] / limits[name])
-        events.wake_score(scores[lead], limits[lead], lead, scores)
+        lead = max(scores, key=lambda name: scores[name] / limits[name]) if scores else None
+        if lead:
+            events.wake_score(scores[lead], limits[lead], lead, scores)
         if events.recording():
             # A clip for the Wake word page: scored, never acted on.
             self._recording = True
@@ -320,7 +329,7 @@ class WakeWord:
             self._recording = False
             self.reset()
             return None
-        if scores[lead] >= limits[lead]:
+        if lead and scores[lead] >= limits[lead]:
             self.phrase = lead
             events.wake_fired(scores[lead], lead, limits[lead])
             # Clear the model's rolling buffer so one "Hey Benji" can't trigger twice.
@@ -333,7 +342,8 @@ class WakeWord:
             # Vosk is later than the model: keep from just before it first heard the phrase.
             self.preroll = deque(list(self._recent)[-(held + PREROLL_BLOCKS):])
             events.wake_fired(1.0, self.phrase, None, source="vosk")
-            self._model.reset()
+            if self._model:
+                self._model.reset()
             self._recent.clear()
             return 1.0
         return None

@@ -131,7 +131,8 @@ def _own_addresses():
 
 
 def _from_owner(e):
-    return parseaddr(e["from"] or "")[1].lower() in _own_addresses()
+    address = parseaddr(e["from"] or "")[1].lower()
+    return address in _own_addresses() or config.is_owner_address(address)
 
 
 def pick(emails):
@@ -167,11 +168,12 @@ def recipients(headers):
     no-reply or the owner's own); cc is everyone else in To and Cc, comma-separated."""
     found = [a for _, a in getaddresses([headers.get("reply-to") or headers.get("from") or ""]) if a]
     to, own = (found[0] if found else ""), _own_addresses()
-    if not to or NO_REPLY.search(to) or to.lower() in own:
+    if not to or NO_REPLY.search(to) or to.lower() in own or config.is_owner_address(to):
         return "", ""
     cc, skip = [], own | {to.lower()}
     for _, a in getaddresses([headers.get("to", ""), headers.get("cc", "")]):
-        if a and "@" in a and a.lower() not in skip and not NO_REPLY.search(a):
+        if (a and "@" in a and a.lower() not in skip and not NO_REPLY.search(a)
+                and not config.is_owner_address(a)):
             cc.append(a)
             skip.add(a.lower())
     return to, ", ".join(cc)

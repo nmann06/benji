@@ -86,6 +86,26 @@ def open_cards(board=""):
     return out
 
 
+def list_cards(board, name):
+    """The open cards on the list called name on board ("" for the default board), top first:
+    [{"id", "name", "desc"}]."""
+    l = _list(_board(board), name)
+    return [{"id": c["id"], "name": c["name"], "desc": c["desc"]}
+            for c in _get(f"/lists/{l['id']}/cards", fields="name,desc")]
+
+
+def comment(card_id, text):
+    """Add a comment to a card (in the request body: it may be long)."""
+    r = requests.post(f"{API}/cards/{card_id}/actions/comments", timeout=10, data={"text": text[:16000]},
+                      params={"key": config.TRELLO_KEY, "token": config.TRELLO_TOKEN})
+    r.raise_for_status()
+
+
+def move_to_done(board, card_id):
+    """Move a card to the top of its board's Done list."""
+    _send("PUT", f"/cards/{card_id}", idList=_list(_board(board), "done")["id"], pos="top")
+
+
 BOARD = {"type": "string", "description": f"Board name, or empty for the main todo board "
          f"({config.TRELLO_BOARD!r})"}
 

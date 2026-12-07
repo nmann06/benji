@@ -1007,6 +1007,117 @@ def tick(names, day=None, done=True):
     return f"{day:%a %b} {day.day}: " + "; ".join(said) + "."
 
 
+# "I washed my face", "made my bed and took my supplements": ticked without Claude (local_reply),
+# answered just CHECKED. Only plain reports of today: anything else ("I didn't...", "yesterday",
+# a count of lectures, a goal it can't tell for sure) goes to Claude as usual.
+CHECKED = "Checked."
+_REPORT_START = re.compile(r"(?:(?:hey|ok|okay|so|um|uh|well|benji|jarvis|sir) )*"
+                           r"i (?:ve |have )?(?:(?:just|already|finally|also) )*(.+)")
+_PARTS = re.compile(r" (?:and(?: also| then| i (?:ve |have )?(?:just |also )?)?|also|then|plus) ")
+_NOT_TODAY = {"yesterday", "tomorrow", "last", "ago", "monday", "tuesday", "wednesday", "thursday",
+              "friday", "saturday", "sunday", "week", "didn", "didnt", "not", "never", "will",
+              "should", "need", "want", "going", "gonna", "forgot", "can", "cant", "t"}
+_FILL = {"my", "the", "a", "an", "some", "to", "at", "for", "of", "sir", "benji", "today",
+         "already", "just", "now", "this", "morning", "evening", "tonight"}
+_PAST = {"made": "make", "took": "take", "went": "go", "did": "do", "wore": "wear", "put": "put",
+         "drank": "drink", "had": "have", "read": "read", "ate": "eat", "saw": "see", "met": "meet",
+         "ran": "run", "brushed": "brush", "flossed": "floss", "done": "do", "taken": "take",
+         "worn": "wear", "seen": "see", "gone": "go"}
+_NAMES_FOR = 600  # seconds the goal names are kept between reads of the sheet
+_names = {"at": 0.0, "day": None, "names": []}
+
+
+def _goal_names():
+    """This week's goal names, read again every _NAMES_FOR seconds."""
+    import time as clock
+    day = today()
+    if _names["day"] != day or clock.monotonic() - _names["at"] > _NAMES_FOR:
+        _, block = _block_for(day)
+        _names.update(at=clock.monotonic(), day=day,
+                      names=[g["name"] for g in block["daily"] + block["weekly"]])
+    return _names["names"]
+
+
+def _verb_forms(word):
+    """What a past-tense verb's goal name may start with: "washed" -> wash, washe."""
+    if word in _PAST:
+        return [_PAST[word]]
+    if word.endswith("ied"):
+        return [word[:-3] + "y"]
+    if word.endswith("ed"):
+        return [word[:-2], word[:-1]] + ([word[:-3]] if word[-3:-2] == word[-4:-3] else [])
+    return []
+
+
+def _pieces(text):
+    """Words and numbers apart: "20min" -> 20, min; "2L" -> 2, l."""
+    return re.findall(r"\d+|[a-z]+", text.lower())
+
+
+def _like(word, words):
+    """Whether word is one of words, a close spelling of one ("mmy"), or one longer
+    ("minutes" for min)."""
+    return any(word == w or (len(w) >= 3 and not w.isdigit() and word.startswith(w))
+               or (not word.isdigit() and difflib.SequenceMatcher(None, word, w).ratio() >= 0.8)
+               for w in words)
+
+
+def _fit(said, goal):
+    """How well what was said (verb forms, the other words) names goal: 0 unless every word
+    said is in it, else the share of its words said. Under 0.6 doesn't count, so "I read the
+    email" isn't "no outstanding emails"."""
+    forms, words = said
+    names = [w for w in _pieces(goal) if w not in _FILL]
+    if not names or not all(_like(w, names) for w in words):
+        return 0
+    return sum(any(_like(w, [n]) for w in words + forms) for n in names) / len(names)
+
+
+def reported_goals(text):
+    """The goals a plain "I did X (and Y)" report of today means, or None if it isn't one or a
+    part of it doesn't name exactly one goal."""
+    m = _REPORT_START.fullmatch(_norm(text))
+    if not m:
+        return None
+    parts = [p for p in _PARTS.split(m.group(1)) if p]
+    if not parts or any(_NOT_TODAY & set(p.split()) for p in parts):
+        return None
+    names, found = None, []
+    for part in parts:
+        verb, *rest = part.split()
+        forms = _verb_forms(verb)
+        words = [w for w in _pieces(" ".join(rest)) if not _like(w, _FILL)]
+        if not forms or not words and not rest:
+            return None
+        if names is None:
+            names = _goal_names()
+        counted = _HOW_MANY.fullmatch(part)  # "studied 2 lectures": a count, for Claude
+        if counted and any(re.fullmatch(SERIES_NAME.format(word=counted.group(2)), _norm(g))
+                           for g in names):
+            return None
+        fits = {g: _fit((forms, words), g) for g in names}
+        best = max(fits.values(), default=0)
+        picks = [g for g, f in fits.items() if f == best]
+        if best < 0.6 or len(picks) != 1:
+            return None
+        found.append(picks[0])
+    return found
+
+
+def local_reply(text):
+    """CHECKED after ticking the goals a plain report names, or None to leave it to Claude."""
+    try:
+        goals = reported_goals(text)
+        if not goals:
+            return None
+        log.info("habit report %r: ticking %s", text, goals)
+        tick(goals)
+    except Exception:
+        log.exception("couldn't tick %r without Claude", text)
+        return None
+    return CHECKED
+
+
 def set_screen_time(day, minutes):
     """Record the owner's phone screen time for a day, for whatever reads it (an extra that
     runs nightly).
@@ -1168,7 +1279,8 @@ def status(day=None):
       "day, and past the last one counts the rest as extra lectures (\"7 lectures\" = all 5 + 2 "
       "extra; \"2 more lectures\" after all 5 = 2 more extra). With done false it takes that "
       "many off: extra first, then the last ticked. Counts add to what's there. Bonus goals "
-      "(e.g. stretching: they add a few % to the day) are ticked like any other.",
+      "(e.g. stretching: they add a few % to the day) are ticked like any other. After ticking, "
+      "reply with just \"Checked.\"",
       goals={"type": "array", "items": {"type": "string"},
              "description": "Goal names as in the tracker, e.g. [\"gym\", \"cardio\"]"},
       day={"type": "string", "description": "YYYY-MM-DD, or empty for today (before 4 am "

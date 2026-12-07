@@ -36,14 +36,46 @@ KEEP_EXCHANGES = 3000  # the log is cut back to this many lines when it passes 5
 
 _write = threading.Lock()  # voice, Discord and Claude sessions reply from different threads
 _count = 0
+# The latest exchanges, numbered, for llm.Brain: what was said on the other channels, and its
+# own channel's from before a restart. Read from the log's end on first use.
+FEED_KEEP = 400
+_feed, _feed_n = None, 0
 
 
 # --- Benji's side: logging replies and reading lessons ---
 
-def log_exchange(channel, heard, reply, said, tools, follow_up=False):
+def _load_feed():
+    """Fill _feed from the log's last FEED_KEEP lines, once. Call with _write held."""
+    global _feed, _feed_n
+    if _feed is not None:
+        return
+    _feed = []
+    try:
+        lines = EXCHANGES.read_text().splitlines()[-FEED_KEEP:]
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        _feed_n += 1
+        _feed.append({**rec, "n": _feed_n})
+
+
+def exchanges_since(n):
+    """The exchanges logged after number n (0: all that are kept), oldest first, each with its
+    number as "n"."""
+    with _write:
+        _load_feed()
+        return [r for r in _feed if r["n"] > n]
+
+
+def log_exchange(channel, heard, reply, said, tools, follow_up=False, local=False):
     """Record one reply for learning mode. said is everything Claude wrote (including what it
-    said before tool calls), tools the calls it made. Never raises."""
-    global _count
+    said before tool calls), tools the calls it made; local: answered without Claude (lights,
+    alarms...). Never raises."""
+    global _count, _feed_n
     try:
         with _write:
             _count += 1
@@ -51,7 +83,11 @@ def log_exchange(channel, heard, reply, said, tools, follow_up=False):
             rec = {"id": f"{now:%Y%m%d-%H%M%S}-{_count}", "time": now.isoformat(timespec="seconds"),
                    "channel": channel, "heard": heard, "reply": reply,
                    "said": " ".join(s.strip() for s in said if s.strip()),
-                   "tools": tools, "follow_up": follow_up}
+                   "tools": tools, "follow_up": follow_up, **({"local": True} if local else {})}
+            _load_feed()
+            _feed_n += 1
+            _feed.append({**rec, "n": _feed_n})
+            del _feed[:-FEED_KEEP]
             EXCHANGES.parent.mkdir(exist_ok=True)
             EXCHANGES.touch(mode=0o600)  # replies quote email and the like: owner only
             with open(EXCHANGES, "a") as f:

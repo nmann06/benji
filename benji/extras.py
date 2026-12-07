@@ -4,11 +4,13 @@ private/__init__.py, if there is one. Without private/, or without that function
 nothing, so Benji runs as published.
 
 A hook that fails is logged and skipped, so a broken extra never stops Benji; only load_config()
-raises, as benji.config does on a bad setting. Imports nothing else of Benji, so
-benji.settings can use it without benji.config.
+raises, as benji.config does on a bad setting. Imports nothing else of Benji but
+benji.stt_fixes (which imports none of it), so benji.settings can use it without benji.config.
 """
 
 import logging
+
+from benji import stt_fixes
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +52,9 @@ def listeners():
 
 
 def fix_transcript(text):
-    """What was heard, with the extras' corrections (names speech-to-text spells as they sound)."""
+    """What was heard, with the owner's fix-ups from the Improve page (benji.stt_fixes), then
+    the extras' corrections (names speech-to-text spells as they sound)."""
+    text = stt_fixes.apply(text)
     return _call("fix_transcript", text, text)
 
 
@@ -75,9 +79,20 @@ def checks():
     return list(_call("checks", []))
 
 
+def health_checks():
+    """[(name, check() -> a benji.health.result dict or a list of them)] for the Health page."""
+    return list(_call("health_checks", []))
+
+
 def intake_sources():
     """[(heading, source(state, now) -> (entries, state to remember))] for intake."""
     return list(_call("intake_sources", []))
+
+
+def loud_tools():
+    """Names of the extras' tools that send something or make a sound, which overnight auto
+    todos (benji.auto_todo) are refused."""
+    return list(_call("loud_tools", []))
 
 
 def more_settings(make):

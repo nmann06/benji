@@ -1,8 +1,11 @@
 
 # Benji from this laptop:
-#     benji                                   the Benji window: Claude Code on this laptop, in blue
+#     benji                                   the Benji window, in blue: from your home folder it opens
+#                                             on hyde over ssh (hyde's files); from any other folder it
+#                                             runs on this laptop, in that folder
 #     benji -c                                the window, continuing the last conversation (-r: pick one)
-#     benji --hyde                            the window on hyde instead, over ssh (hyde's files)
+#     benji --hyde / benji --here             the window on hyde / on this laptop, wherever you are
+#     benji attach                            back to a window on hyde detached with /tmux
 #     benji --update                          install or update the window here, copied from hyde
 #     benji what quizzes do I have next week  ask Benji something
 #     benji "what's on tomorrow?" -a          (-a: Benji also says it out loud, on hyde)
@@ -18,13 +21,30 @@ function benji {
     $window = '-c', '--continue', '-r', '--resume', '-p', '--prompt', '--model', '--effort', '--mode', '--plain',
               '--thinking', '--log', '--colour', '--color', '--compact', '-h', '--help'
     if ($args.Count -and $args[0] -eq '--update') { Update-BenjiWindow; return }
-    if ($args.Count -and $args[0] -eq '--hyde') {
+    $where = ''
+    $rest = @($args)
+    if ($rest.Count -and $rest[0] -in '--hyde', '--here') {
+        $where = $rest[0]
+        $rest = @($rest | Select-Object -Skip 1)
+    }
+    $opening = -not $rest.Count -or $window -contains $rest[0]
+    if ($rest.Count -eq 1 -and $rest[0] -eq 'attach') { $where = '--hyde'; $opening = $true }
+    if ($opening -and -not $where) {
+        # From the home folder (where a new terminal starts) the window opens on hyde; from a
+        # folder you've moved to, it opens here, on that folder.
+        $here = (Get-Location).ProviderPath.TrimEnd('\')
+        $where = if ($here -eq $HOME.TrimEnd('\')) { '--hyde' } else { '--here' }
+    }
+    if ($opening -and $where -eq '--hyde') {
         # -t gives the window a terminal; each option is single-quoted for hyde's shell.
-        $options = ($args | Select-Object -Skip 1 | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
+        $options = ($rest | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
         ssh -t -o ConnectTimeout=10 $BenjiHyde "~/benji-wrapper/benji-code $options"
+        if ($LASTEXITCODE -eq 255) {
+            Write-Host "Couldn't reach hyde. Is Tailscale on? benji --here opens the window on this laptop."
+        }
         return
     }
-    if (-not $args -or $window -contains $args[0]) {
+    if ($opening) {
         $python = Join-Path $BenjiWindow '.venv\Scripts\python.exe'
         if (-not (Test-Path $python)) {
             Write-Host "The Benji window isn't on this laptop yet: run  benji --update  (it copies it from hyde)"
@@ -34,7 +54,7 @@ function benji {
         $env:COLORTERM = 'truecolor'  # Windows Terminal does 24-bit colour
         $env:BENJI_HYDE = $BenjiHyde  # /benji settings reaches Benji's settings over ssh
         $env:JARVIS_HYDE = $BenjiHyde  # the same, for a window copied before the rename
-        try { & $python -X utf8 -I (Join-Path $BenjiWindow 'launch.py') @args }
+        try { & $python -X utf8 -I (Join-Path $BenjiWindow 'launch.py') @rest }
         finally { $env:COLORTERM = $colours }
         return
     }
@@ -101,7 +121,7 @@ function Update-BenjiWindow {
     & (Join-Path $venv 'Scripts\python.exe') -m pip install -q --disable-pip-version-check `
         -r (Join-Path $BenjiWindow 'requirements.txt')
     if ($LASTEXITCODE -ne 0) { Write-Host "pip couldn't install the window's packages."; return }
-    Write-Host 'Done: benji opens the window here.'
+    Write-Host 'Done: benji opens the window here from any folder but your home folder (benji --here: anywhere).'
 }
 
 Set-Alias -Name jarvis -Value benji
