@@ -55,6 +55,7 @@ code { background: #1b2336; padding: 1px 5px; border-radius: 4px; }
 .chart { background: #161d2e; border: 1px solid #2a3550; border-radius: 10px; padding: 16px; overflow-x: auto; }
 pre.mermaid { margin: 0; text-align: center; }
 </style></head><body id="top">
+<p><a href="./">&larr; Back to the Panel</a></p>
 """ + "\n".join(out) + """
 <script type="module">
 import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";

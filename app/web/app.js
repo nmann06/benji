@@ -23,6 +23,7 @@ function buildNav() {
   for (const [id, label] of PAGES) {
     nav.append(h("a", { href: `#${id}`, "data-page": id, text: label }));
   }
+  nav.append(h("a", { href: "how-benji-works.html", text: "How it works" })); // flowcharts, a page of its own
 }
 
 async function route() {
