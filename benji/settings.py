@@ -147,6 +147,8 @@ SETTINGS = [
       "Due Trello todos are reminded at these times (H:MM, comma separated) until they're done"),
     S("ICLOUD_CALENDAR", "Calendar & briefing", "Default calendar", "text", "Benji",
       "Apple calendar new events go in"),
+    S("SUNSET_ALERT_MINUTES", "Calendar & briefing", "Sunset alert (minutes before)", "int", "15",
+      "Benji says the sun is setting this long before sunset; 0 turns it off"),
     # Services
     S("TRELLO_BOARD", "Services", "Trello board", "text", "todo", "Main todo board"),
     S("SPOTIFY_SPEAKER", "Services", "Spotify speaker", "text", "Benji",
@@ -233,7 +235,7 @@ RANGES = {
     "ALARM_BEFORE_FIRST_EVENT": (0, 240), "BRIEFING_BEFORE_ALARM": (0, 240),
     "CLAUDE_PREWARM_MINUTES": (1, 600), "EYESIGHT_MINUTES": (1, 240),
     "AUTO_TODO_DAILY_RESERVE": (0, 14), "AUTO_TODO_MINUTES": (5, 600),
-    "SPOTIFY_REMOTE_DUCK": (0, 1),
+    "SPOTIFY_REMOTE_DUCK": (0, 1), "SUNSET_ALERT_MINUTES": (0, 180),
     "MCP_PORT": (1024, 65535), "PANEL_PORT": (1024, 65535), **_EXTRA.get("ranges", {}),
 }
 _OPEN_CHOICES = {"CLAUDE_MODEL", "PROJECT_MODEL", "WHISPER_MODEL"}  # other ids work too

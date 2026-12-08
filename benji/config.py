@@ -137,6 +137,8 @@ ALARM_RAMP_MINUTES = float(os.getenv("ALARM_RAMP_MINUTES", "15"))  # quiet to fu
 ALARM_START_VOLUME = float(os.getenv("ALARM_START_VOLUME", "10"))  # percent of full, at first
 ALARM_MIN_VOLUME = int(os.getenv("ALARM_MIN_VOLUME", "60"))  # speaker raised to this if lower
 ALARM_SNOOZE_MINUTES = int(os.getenv("ALARM_SNOOZE_MINUTES", "9"))
+# Sunset alert (benji/proactive.py): this many minutes before sunset; 0 turns it off
+SUNSET_ALERT_MINUTES = int(os.getenv("SUNSET_ALERT_MINUTES", "15"))
 # Eyesight mode (benji/eyesight.py): says "Eyesight." this often, minutes, once turned on
 EYESIGHT_MINUTES = int(os.getenv("EYESIGHT_MINUTES", "20"))
 # A morning alarm should go off at least this long before the day's first event (not classes)

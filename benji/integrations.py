@@ -102,7 +102,7 @@ INTEGRATIONS = [
      "configured": lambda v: _all(v, "DISCORD_TOKEN", "DISCORD_OWNER_ID")},
 
     {"id": "icloud", "name": "Apple Calendar (iCloud)", "required": False,
-     "summary": "Read your calendar and add events. It never edits or deletes one.",
+     "summary": "Read your calendar, add events and change them; deletes wait for your yes.",
      "steps": [
          "Sign in at [account.apple.com](https://account.apple.com). Two-factor authentication "
          "has to be on for your Apple ID, or Apple won't offer app-specific passwords.",

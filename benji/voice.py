@@ -976,7 +976,8 @@ def _answer(mic, brain, utterance, follow_up, turn):
     # whoever it's said to (tracker.local_reply: ticked, "Checked.").
     if (on := dnd.request(text)) is not None:
         reply = dnd.set_dnd(on)
-    elif (action := kasa.all_lights_request(text)) is not None:
+    elif (action := kasa.all_lights_request(text)
+          or (None if follow_up else kasa.misheard_lights_request(text))) is not None:
         reply = kasa.switch_all(action)
     else:
         reply = tracker.local_reply(text) or (None if follow_up else local_answer(text))

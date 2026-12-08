@@ -57,7 +57,8 @@ class RemoteDuck(unittest.TestCase):
                       mock.patch.object(spotify, "TOKEN_FILE", token),
                       mock.patch.object(spotify, "REMOTE_DUCK_LEVEL", 0.2),
                       mock.patch.object(spotify.config, "SPOTIFY_CLIENT_ID", "client"),
-                      mock.patch.object(spotify.config, "SPOTIFY_SPEAKER", "Benji")):
+                      mock.patch.object(spotify.config, "SPOTIFY_SPEAKER", "Benji"),
+                      mock.patch.object(spotify, "PAUSE_LIMIT", 3600)):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.dir.cleanup)
@@ -102,6 +103,26 @@ class RemoteDuck(unittest.TestCase):
         spotify._remote_duck(False)
         self.assertEqual(player.puts, [("pause", "dev1"), ("play", "dev1")])
         self.assertFalse(self.file.exists())
+
+    def test_a_long_pause_is_resumed_before_the_iphone_drops_out(self):
+        player = self.player(name="iPhone", supports_volume=False)
+        with mock.patch.object(spotify, "PAUSE_LIMIT", 0.05):
+            spotify._remote_duck(True)
+        time.sleep(0.3)
+        spotify._remote.submit(lambda: None).result(timeout=2)  # the resume has run
+        self.assertEqual(player.puts, [("pause", "dev1"), ("play", "dev1")])
+        self.assertFalse(self.file.exists())
+        spotify._remote_duck(False)  # the turn's own put-back then does nothing
+        self.assertEqual(len(player.puts), 2)
+
+    def test_the_pause_limit_leaves_a_later_pause_alone(self):
+        player = self.player(name="iPhone", supports_volume=False)
+        spotify._remote_duck(True)
+        first = json.loads(self.file.read_text())["at"]
+        spotify._remote_duck(False)
+        spotify._remote_duck(True)  # the next wake pauses it again
+        spotify._resume_if_still(first)  # the first pause's timer: not this pause
+        self.assertEqual([p[0] for p in player.puts], ["pause", "play", "pause"])
 
     def test_paused_music_the_owner_played_meanwhile_is_left_alone(self):
         player = self.player(name="iPhone", supports_volume=False)

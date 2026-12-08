@@ -67,8 +67,12 @@ def _token():
 
 
 def _call(method, path, timeout=10, **kwargs):
-    r = requests.request(method, API + path, timeout=timeout,
-                         headers={"Authorization": f"Bearer {_token()}"}, **kwargs)
+    for attempt in range(2):  # Spotify's own hiccups (502, 503, 504) usually pass at once
+        r = requests.request(method, API + path, timeout=timeout,
+                             headers={"Authorization": f"Bearer {_token()}"}, **kwargs)
+        if r.status_code not in (502, 503, 504):
+            break
+        time.sleep(0.5)
     if r.status_code == 204 or not r.content:
         return None
     if r.status_code >= 400:
@@ -267,6 +271,11 @@ _duck_lock = threading.Lock()
 REMOTE_DUCK_LEVEL = config.SPOTIFY_REMOTE_DUCK  # fraction of its volume; 1 leaves it alone
 REMOTE_DUCK_FILE = config.ROOT / "data" / "spotify-remote-duck.json"
 REMOTE_TIMEOUT = 3  # seconds per Web API call
+# An iPhone's Spotify app, paused in the background, is suspended by iOS within about 10 s and
+# drops out of Spotify Connect: "play" then answers "Device not found" (the logs: every pause of
+# 9 s or less came back, every one of 11 s or more didn't). So music paused for Benji comes back
+# after this long even if Benji is still thinking or talking.
+PAUSE_LIMIT = 7
 # Devices round the volume they're set to (a phone has 15 or 16 steps), so a volume this close
 # to the one Benji set or saved counts as untouched by the owner.
 _REMOTE_SLACK = 5
@@ -352,10 +361,14 @@ def _remote_duck(on):
             return
         if not device.get("supports_volume", True):
             REMOTE_DUCK_FILE.parent.mkdir(exist_ok=True)
+            pause = time.time()
             REMOTE_DUCK_FILE.write_text(json.dumps({"id": device["id"], "name": device.get("name"),
-                                                    "paused": True}))
+                                                    "paused": True, "at": pause}))
             _call("PUT", "/me/player/pause", timeout=REMOTE_TIMEOUT, params={"device_id": device["id"]})
             log.info("music on %s paused (its volume can't be set)", device.get("name"))
+            timer = threading.Timer(PAUSE_LIMIT, lambda: _remote.submit(_resume_if_still, pause))
+            timer.daemon = True
+            timer.start()
             return
         if volume is None:
             return
@@ -394,6 +407,19 @@ def _remote_duck(on):
         log.info("music on %s left at %s%%: changed or moved while Benji talked",
                  saved["name"], volume)
     REMOTE_DUCK_FILE.unlink(missing_ok=True)
+
+
+def _resume_if_still(pause):
+    """PAUSE_LIMIT after Benji paused the music: resume it if it's still that pause (not resumed
+    at the end of the turn already, nor kept paused by the owner asking to pause)."""
+    try:
+        saved = json.loads(REMOTE_DUCK_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    if saved.get("paused") and saved.get("at") == pause:
+        log.info("music on %s paused %d s: resumed before its app is suspended",
+                 saved.get("name"), PAUSE_LIMIT)
+        _remote_duck_quietly(False)
 
 
 def _remote_duck_quietly(on):

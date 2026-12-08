@@ -29,6 +29,7 @@
 - the habit tracker's new week (benji/tools/tracker.py): once Sunday has begun, its block
   goes in at the top of the sheet, also if the laptop was off at midnight;
 - power alerts: the laptop went on battery, is running low, or was plugged back in;
+- the sunset: SUNSET_ALERT_MINUTES before it, posted and said aloud (not under do not disturb);
 - any checks the gitignored private/ adds (benji/extras.py).
 
 It also starts delayed projects (benji.project) when their time comes, and overnight auto
@@ -556,6 +557,27 @@ def check_soloist(state, now):
     state["soloist_warned"] = {expires.isoformat(): sorted(done | set(due))}
 
 
+# --- sunset -------------------------------------------------------------------------------
+
+def check_sunset(state, now):
+    """Once a day, SUNSET_ALERT_MINUTES before sunset: posted, and said aloud unless do not
+    disturb is on. Benji being off then means no alert that day (a late one is no use)."""
+    before = timedelta(minutes=config.SUNSET_ALERT_MINUTES)
+    _, sunset = weather.sun_times(now.date())
+    if not before or state.get("sunset_told") == now.date().isoformat() \
+            or not sunset - before <= now < sunset:
+        return
+    state["sunset_told"] = now.date().isoformat()
+    left = max(1, round((sunset - now).total_seconds() / 60))
+    sky = weather.sky_now()
+    cloudy = sky in ("overcast", "fog") or (sky or "").endswith(("rain", "snow", "drizzle",
+                                                                 "showers", "hail", "storm"))
+    note = f" It's {sky} out, so it may not be much to see." if cloudy else ""
+    notify.post(f"🌅 Sunset in {left} minutes, at {sunset:%-I:%M %p}.{note}")
+    if notify.available("voice") and not dnd.active():
+        notify.send("voice", f"Sir, the sun sets in {left} minutes, at {sunset:%-I:%M}.{note}")
+
+
 # --- morning briefing ----------------------------------------------------------------------
 
 def is_lab(event):
@@ -751,6 +773,7 @@ def run():
                                    *extras.checks(),
                                    ("tracker", tracker.check, TRACKER_EVERY),
                                    ("soloist", check_soloist, SOLOIST_EVERY),
+                                   ("sunset", check_sunset, 0),
                                    ("reminders", check_reminders, REMINDER_EVERY),
                                    ("onq", check_onq, ONQ_EVERY),
                                    ("onq soon", check_onq_soon, ONQ_SOON_EVERY),

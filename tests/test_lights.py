@@ -53,6 +53,19 @@ class Phrases(unittest.TestCase):
             self.assertIsNone(kasa.all_lights_request(text), text)
 
 
+class Misheard(unittest.TestCase):
+    """"Lights on" heard as "It's on" (voice only counts it right after the wake word)."""
+
+    def test_its_on_and_off(self):
+        for text, action in (("It's on", "on"), ("its off.", "off"), ("It is on", "on"),
+                             ("Hey Benji, it's off please", "off")):
+            self.assertEqual(kasa.misheard_lights_request(text), action, text)
+
+    def test_more_than_that_is_not_the_lights(self):
+        for text in ("it's on the table", "is it on", "it's on now that you mention it", "on"):
+            self.assertIsNone(kasa.misheard_lights_request(text), text)
+
+
 class Match(unittest.TestCase):
     def names(self, name):
         return [d.get_alias() for d in kasa._match(name, DEVICES)]

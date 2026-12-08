@@ -836,6 +836,30 @@ instructors only). Handed-in work gets no more alerts. They come from check_onq'
 latest one is sent, and only while the work isn't due yet. What was sent is kept under
 `onq_soon` in `data/proactive.json`. Tests: `python -m unittest tests.test_onq_soon`.
 
+## Sunset
+
+`SUNSET_ALERT_MINUTES` (15) before sunset, Benji posts "🌅 Sunset in 15 minutes, at 4:27 PM." in
+#benji and says it aloud, unless do not disturb is on. When the sky is overcast, foggy or wet
+(Open-Meteo), it adds that there may not be much to see. Sunset is worked out on hyde from
+NOAA's solar equations (`weather.sun_times`, within a minute of Open-Meteo's), so no network is
+needed for the time; `get_weather` gives sunrise and sunset too. Once a day; if Benji was off
+then, there's no late alert. 0 turns it off (Settings page). Tests: `tests/test_sunset.py`.
+
+## One Benji everywhere
+
+Every way of talking to Benji knows what was said on the others:
+- Each conversation (voice, Discord, terminal, @benji texts and emails, Claude sessions) gets the
+  other channels' latest exchanges with each turn (`llm.OTHERS_NOTE`: the last 8 from 12 hours).
+  The Benji window's turns are among them: the window logs each finished turn to
+  `~/.claude/benji-window-turns.jsonl` (benji-wrapper's `archive.note_turn`, also for the Windows
+  laptop's window when its copy reaches hyde).
+- The other way round, a window on hyde sends what was said to Benji meanwhile along with your
+  next prompt (benji-wrapper's `elsewhere.py`, a `<benji-elsewhere>` note it hides from the
+  transcript).
+- Anything older, or sent by Benji itself (reminders, alerts, the briefing), is found with the
+  `search_history` tool, from any channel, and through MCP from the window or claude.ai.
+- Whole window conversations: `find_conversations` / `read_conversation`.
+
 ## Syllabus scans
 
 At the start of a semester, `benji/syllabus_scan.py` (every 6 hours from the proactive loop)
@@ -852,8 +876,14 @@ or ask Benji (the `scan_syllabus` tool). Tests: `python -m unittest tests.test_s
 
 ## Tools
 
-Claude can call: `get_events` / `add_event` (Apple Calendar over iCloud CalDAV; adds only, never
-edits or deletes, and DMs you a record of each event added), `get_time_and_date`, `get_time_in` (another time zone; Vancouver is pinned to UTC-7, since BC stopped changing its clocks and Ubuntu's tzdata hasn't caught up), `set_timer` / `list_timers`, `add_note` / `list_notes` / `read_note`
+Claude can call: `get_events` / `add_event` / `change_event` / `delete_event` /
+`confirm_delete_event` (Apple Calendar over iCloud CalDAV; a record of each event added, changed
+or deleted is posted in #benji. Changes happen straight away. A delete only gets ready: Benji
+reads the event back, and `confirm_delete_event` refuses until a later turn, after your yes. For
+a repeating event, both act on that one occurrence unless you say every one. iCloud refuses
+lookups by uid, so an event is found again by its time and loaded from its own URL),
+`search_history` (what was said on every channel, the Benji window's turns and what Benji sent by
+itself, searched by words: see "One Benji everywhere"), `get_time_and_date`, `get_time_in` (another time zone; Vancouver is pinned to UTC-7, since BC stopped changing its clocks and Ubuntu's tzdata hasn't caught up), `set_timer` / `list_timers`, `add_note` / `list_notes` / `read_note`
 (Google Docs in the Benji Notes Drive folder), `get_weather` (local weather, Open-Meteo), `system_status`, Spotify (`spotify_now_playing`, `spotify_play`, `spotify_control`, `spotify_devices`), `speaker_volume` (Benji and the music together; Spotify's own volume is the music alone), `lights` (Kasa switches, above), OneDrive (`onedrive_list`, `onedrive_search`, `onedrive_read`, `onedrive_create_folder`, `onedrive_save`; never deletes or overwrites), `start_project` / `project_message` / `resume_project` / `list_projects` / `cancel_delayed_project` (project mode, above), `offer_local_task` (local tasks, above), OnQ and Smith Learning (read-only):
 `onq_courses`, `onq_due` (assignments with submitted/not, quizzes, course events),
 `onq_announcements`, `onq_grades`, `onq_syllabus` (plus any "deliverable guidance" document; text cached in `data/onq-syllabi/`),

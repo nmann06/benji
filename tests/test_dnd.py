@@ -167,7 +167,9 @@ class TimeIn(unittest.TestCase):
         self.assertIn("5 hours ahead of Kingston", clock.get_time_in("Europe/London", now=self.WINTER))
         self.assertIn("10.5 hours ahead", clock.get_time_in("Asia/Kolkata", now=self.WINTER))
         self.assertIn("the same as Kingston", clock.get_time_in("America/Toronto", now=self.WINTER))
-        self.assertIn("1 hour behind", clock.get_time_in("America/Winnipeg", now=self.WINTER))
+        self.assertIn("1 hour behind", clock.get_time_in("America/Chicago", now=self.WINTER))
+        # Manitoba went to permanent UTC-5 on 31 October 2026 (tzdata 2026e): no longer behind.
+        self.assertIn("the same as Kingston", clock.get_time_in("America/Winnipeg", now=self.WINTER))
 
     def test_unknown_zone(self):
         with self.assertRaises(ValueError):

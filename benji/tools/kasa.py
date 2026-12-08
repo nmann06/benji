@@ -335,6 +335,18 @@ def all_lights_request(text):
     return "on" if "on" in (m["after"], m["before"]) else "off"
 
 
+# "Lights on" that Whisper heard as "It's on" (2026-12-07). Only right after the wake word
+# (voice checks that): in the follow-up window "it's on" can be an answer to Benji.
+_MISHEARD = re.compile(_FILLER + r"(?:it s|its|it is|lights) (?P<action>on|off)(?: please| benji| sir| now)*")
+
+
+def misheard_lights_request(text):
+    """"on" or "off" if text is all just "it's on" / "it's off" (a misheard "lights on"), else None."""
+    words = " ".join(re.sub(r"[^a-z0-9 ]+", " ", text.lower().replace("'", " ")).split())
+    m = _MISHEARD.fullmatch(words)
+    return m["action"] if m else None
+
+
 def switch_all(action):
     """Turn every switch on or off, or toggle them: all off if any is on, else all on.
     Returns what to say: a short confirmation, or which switches didn't answer. Never raises."""
