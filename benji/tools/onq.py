@@ -465,6 +465,12 @@ def syllabus_links(course):
     return found
 
 
+# Read as plain text whatever OnQ says they are (it calls MATLAB's .m "d2l/unknowntype")
+TEXT_SUFFIXES = (".m", ".txt", ".csv", ".py", ".c", ".h", ".cpp", ".v", ".sv", ".vhd", ".vhdl",
+                 ".asm", ".s", ".ino", ".json", ".md", ".tex", ".xdc", ".ucf", ".do", ".tcl",
+                 ".cir", ".sp", ".net", ".java", ".js", ".sh", ".yaml", ".yml", ".ini", ".log")
+
+
 def _document_text(data, name, mime):
     import io
     name = name.lower()
@@ -478,8 +484,17 @@ def _document_text(data, name, mime):
         return "\n".join([p.text for p in doc.paragraphs] + rows)
     if name.endswith((".html", ".htm")) or "html" in mime:
         return _plain(data.decode(errors="replace"))
-    if mime.startswith("text/"):
+    if mime.startswith("text/") or name.endswith(TEXT_SUFFIXES):
         return data.decode(errors="replace")
+    if mime.startswith("image/") or name.endswith((".png", ".jpg", ".jpeg", ".gif")):
+        raise ValueError(f"{name} is an image, which can't be read as text; onq_get_file saves it "
+                         "to the computer instead")
+    # OnQ calls MATLAB and other source files "d2l/unknowntype": text unless it has NUL bytes
+    if b"\0" not in data[:4096]:
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
     raise ValueError(f"can't read {name} ({mime})")
 
 
