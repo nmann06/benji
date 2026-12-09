@@ -38,6 +38,8 @@ if _owner and not _owner.isdigit():
 DISCORD_OWNER_ID = int(_owner or 0)  # the only user the bot answers
 DISCORD_CHANNEL = os.getenv("DISCORD_CHANNEL", "benji")  # answers everything here; alerts go here
 DISCORD_MENTION = os.getenv("DISCORD_MENTION", "on") == "on"  # @mention the owner in alerts
+# Images the owner sends Benji in Discord are saved here (never sent to Claude).
+DISCORD_SAVE_DIR = Path(os.getenv("DISCORD_SAVE_DIR", "~/Pictures/Saved from Discord")).expanduser()
 # Socket other programs (the Claude Code hook) send alerts to; see benji/alerts.py.
 ALERT_SOCKET = Path(os.getenv("ALERT_SOCKET") or
                     Path(os.getenv("XDG_RUNTIME_DIR") or "/tmp") / "benji.sock")

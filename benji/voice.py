@@ -824,8 +824,8 @@ def _answer(mic, brain, utterance, follow_up, turn):
     if (offered := local_task.take_offer("voice")) is not None:
         yes, extra = local_task.answer(text)
         if yes:
-            request = offered["request"] + (f" ({extra})" if extra else "")
-            return _local_task(mic, brain, turn, text, request, offered["name"])
+            return _local_task(mic, brain, turn, text, local_task.offered_request(offered, extra),
+                               offered["name"])
         log.info("local task not wanted: %r", text)
         if is_cancel(text):  # "No.": nothing more to say (as an answer it would go to Claude)
             turn.outcome = "cancelled"

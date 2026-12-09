@@ -19,17 +19,29 @@ in the request). Not for anything you can answer or do yourself with your "
       "other tools (what's due, the calendar, a quick explanation or sum, an email draft, a "
       "note, a todo, a timer), not when they ask for a project or are telling you how to start "
       "one you're setting up (start_project), and not for work on the project that's open "
-      "(project_message). After calling it, reply with exactly "
-      "what it tells you to say.",
+      "(project_message). If the owner's own words ask for it to be a local task (\"do "
+      "this as a local task\", \"make a local task for...\"), set asked_for: it starts "
+      "straight away, without asking. After calling it, reply with exactly what it tells you "
+      "to say.",
       request={"type": "string", "description": "The job in the owner's words (fix obvious "
                "mishearings), with any details from this conversation it will need"},
       name={"type": "string", "description": "Two to four words to call it by, e.g. "
-            "'353 prelab'"})
-def offer_local_task(request, name):
+            "'353 prelab'"},
+      asked_for={"type": "boolean", "description": "true only if the owner said themselves "
+                 "that this should be a local task: then it starts without asking"})
+def offer_local_task(request, name, asked_for=False):
     channel = asker.get()
     if channel not in ("voice", "discord"):
         return ("Local tasks start only when the owner asks for one directly. Tell them to say "
                 "\"local task: \" and the job, or to use /local in Discord.")
-    local_task.offer(channel, request, name)
+    images = local_task.images(channel)  # sent with the message being answered (Discord)
+    if asked_for:
+        try:
+            started = local_task.start(local_task.with_images(request, images), name, channel)
+        except Exception as e:  # noqa: BLE001: said to the owner
+            return f"It couldn't be started ({e}). Tell the owner so, briefly."
+        said = local_task.described(started, spoken=channel == "voice")
+        return f"It has started. Reply with exactly this and nothing else: {said}"
+    local_task.offer(channel, request, name, images)
     return (f"Reply with exactly \"{local_task.QUESTION}\" and nothing else. Their yes or no "
             "is handled without you.")

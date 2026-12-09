@@ -247,13 +247,46 @@ def described(started, spoken=False):
             f"Reopen it later with `benji -r {started['session_id']}` from the home folder.")
 
 
-# Confirmation: "Local task, sir?" waits here for the owner's next words, per channel.
-_offers = {}  # channel -> {"request", "name", "at"}
+def with_images(request, images):
+    """The request with the images the owner sent with it (saved on hyde by the Discord bot)
+    listed at the end, for the window to open."""
+    if not images:
+        return request
+    return (request + "\n\nImages the owner sent with this request (saved on this computer; "
+            "open them with Read):\n" + "\n".join(f"- {p}" for p in images))
 
 
-def offer(channel, request, name=""):
+# The images saved from the message being answered in a channel, for offer_local_task.
+_images = {}  # channel -> [paths]
+
+
+def set_images(channel, paths):
     with _lock:
-        _offers[channel] = {"request": request.strip(), "name": name.strip(), "at": time.monotonic()}
+        if paths:
+            _images[channel] = [str(p) for p in paths]
+        else:
+            _images.pop(channel, None)
+
+
+def images(channel):
+    with _lock:
+        return list(_images.get(channel, ()))
+
+
+# Confirmation: "Local task, sir?" waits here for the owner's next words, per channel.
+_offers = {}  # channel -> {"request", "name", "images", "at"}
+
+
+def offer(channel, request, name="", images=()):
+    with _lock:
+        _offers[channel] = {"request": request.strip(), "name": name.strip(),
+                            "images": list(images), "at": time.monotonic()}
+
+
+def offered_request(offered, extra=""):
+    """The request to start for a yes to an offer, with what more the owner said and its images."""
+    request = offered["request"] + (f" ({extra})" if extra else "")
+    return with_images(request, offered.get("images"))
 
 
 def take_offer(channel):

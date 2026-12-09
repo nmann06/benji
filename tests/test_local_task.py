@@ -99,6 +99,41 @@ class Offers(unittest.TestCase):
             self.assertNotIn(local_task.QUESTION, said)
         self.assertFalse(local_task.has_offer("claude"))
 
+    def test_asked_for_starts_without_asking(self):
+        started = {"name": "circuit", "session_id": "s9", "where": "window"}
+        for channel, said in (("discord", "benji -r s9"), ("voice", local_task.STARTED)):
+            token = asker.set(channel)
+            local_task.set_images(channel, ["/p/a.jpg"] if channel == "discord" else [])
+            try:
+                with mock.patch.object(local_task, "start", return_value=started) as start:
+                    reply = local_tasks.offer_local_task("solve this circuit", "circuit", True)
+            finally:
+                asker.reset(token)
+                local_task.set_images(channel, ())
+            self.assertIn(said, reply)
+            self.assertNotIn(local_task.QUESTION, reply)
+            self.assertFalse(local_task.has_offer(channel))
+            request = start.call_args.args[0]
+            self.assertTrue(request.startswith("solve this circuit"))
+            self.assertEqual("/p/a.jpg" in request, channel == "discord")
+
+    def test_offer_keeps_the_images(self):
+        token = asker.set("discord")
+        local_task.set_images("discord", ["/p/a.jpg"])
+        try:
+            local_tasks.offer_local_task("solve this circuit", "circuit", False)
+        finally:
+            asker.reset(token)
+            local_task.set_images("discord", ())
+        offered = local_task.take_offer("discord")
+        request = local_task.offered_request(offered, "only part b")
+        self.assertTrue(request.startswith("solve this circuit (only part b)\n\nImages"))
+        self.assertIn("- /p/a.jpg", request)
+
+    def test_with_images(self):
+        self.assertEqual(local_task.with_images("do it", []), "do it")
+        self.assertIn("- /x/y.png", local_task.with_images("do it", [Path("/x/y.png")]))
+
 
 class Start(unittest.TestCase):
     """start() with the desktop, terminal and tmux faked."""
@@ -328,11 +363,24 @@ class Discord(unittest.TestCase):
         self.assertTrue(self.local("yes"))
         self.start.assert_called_once_with("write the lab report", "lab report", "discord")
 
+    def test_images_go_along(self):
+        saved = [Path("/s/2026-12-08 photo.jpg")]
+        self.assertTrue(asyncio.run(discord_bot_local(self, "/local solve this", saved)))
+        request = self.start.call_args.args[0]
+        self.assertTrue(request.startswith("solve this\n\nImages"))
+        self.assertIn("- /s/2026-12-08 photo.jpg", request)
+        self.assertNotIn("/s/", self.sent())  # the reply quotes only what was asked
+
     def test_other_messages_go_on(self):
         local_task.offer("discord", "write the lab report", "lab report")
         self.assertFalse(self.local("what's due this week?"))
         self.assertFalse(self.local("yes"))  # the offer went with the last message
         self.start.assert_not_called()
+
+
+def discord_bot_local(test, text, saved):
+    from benji import discord_bot
+    return discord_bot.BenjiBot.local_task(test.bot, test.message, text, saved)
 
 
 if __name__ == "__main__":
