@@ -101,6 +101,7 @@ class BenjiBot(discord.Client):
         self.brain = llm.Brain("discord")
         self.owner = None
         self.home = None  # the #benji channel, where alerts and records go
+        self.dropped_offer = None  # "Local task, sir?" answered with neither yes nor no
 
     def _channel(self, name):
         """The text channel called name, or by its name from before the rename (#jarvis for
@@ -158,7 +159,8 @@ class BenjiBot(discord.Client):
         elif (offered := local_task.take_offer("discord")) is not None:
             yes, extra = local_task.answer(text)
             if not yes:
-                return False  # dropped: answered as usual
+                self.dropped_offer = offered  # answered as usual, Claude told (dropped_note)
+                return False
             request = local_task.offered_request(offered, extra)
             name = offered["name"]
         elif (request := local_task.direct_request(text)) is None:
@@ -216,7 +218,9 @@ class BenjiBot(discord.Client):
                 f"or \"that\" means it:\n{text[:3000]}")
 
     def _context(self, message, saved):
-        notes = [n for n in (self._replied_to(message), saved and saved_note(saved)) if n]
+        dropped, self.dropped_offer = self.dropped_offer, None
+        notes = [n for n in (self._replied_to(message), saved and saved_note(saved),
+                             dropped and local_task.dropped_note(dropped)) if n]
         return "\n\n".join(notes) or None
 
     async def on_message(self, message):
@@ -244,6 +248,7 @@ class BenjiBot(discord.Client):
                 await message.channel.send(f"Saved {'it' if len(saved) == 1 else f'all {len(saved)}'} "
                                            f"in {where} on hyde.")
             return
+        self.dropped_offer = None
         if await self.local_task(message, text, saved):
             return
         if p is not None:
@@ -286,7 +291,8 @@ class BenjiBot(discord.Client):
             await message.channel.send(reply)
             self.brain.remember(text, reply)
             return
-        local_task.set_images("discord", saved)  # for offer_local_task, if Claude calls it
+        # For offer_local_task, if Claude calls it: these images, and a dropped offer's.
+        local_task.set_images("discord", [*saved, *((self.dropped_offer or {}).get("images") or [])])
         try:
             async with message.channel.typing():
                 # Brain.ask blocks (network + tools), so run it off the event loop.

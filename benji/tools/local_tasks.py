@@ -20,8 +20,9 @@ in the request). Not for anything you can answer or do yourself with your "
       "note, a todo, a timer), not when they ask for a project or are telling you how to start "
       "one you're setting up (start_project), and not for work on the project that's open "
       "(project_message). If the owner's own words ask for it to be a local task (\"do "
-      "this as a local task\", \"make a local task for...\"), set asked_for: it starts "
-      "straight away, without asking. After calling it, reply with exactly what it tells you "
+      "this as a local task\", \"make a local task for...\"), or they've just said yes to "
+      "your own question about doing it as one, set asked_for: it starts straight away, "
+      "without asking again. Don't ask in your own words first: call this, which asks. After calling it, reply with exactly what it tells you "
       "to say.",
       request={"type": "string", "description": "The job in the owner's words (fix obvious "
                "mishearings), with any details from this conversation it will need"},

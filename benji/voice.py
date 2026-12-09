@@ -821,12 +821,14 @@ def _answer(mic, brain, utterance, follow_up, turn):
         return WOKEN
     # "Local task, sir?" (offer_local_task): a yes starts it, anything else drops it and is
     # handled as usual. Heard here rather than by Claude, as with "What should it say, sir?".
+    dropped = None  # an offer answered with neither yes nor no: Claude is told (dropped_note)
     if (offered := local_task.take_offer("voice")) is not None:
         yes, extra = local_task.answer(text)
         if yes:
             return _local_task(mic, brain, turn, text, local_task.offered_request(offered, extra),
                                offered["name"])
         log.info("local task not wanted: %r", text)
+        dropped = offered
         if is_cancel(text):  # "No.": nothing more to say (as an answer it would go to Claude)
             turn.outcome = "cancelled"
             return False
@@ -1003,8 +1005,8 @@ def _answer(mic, brain, utterance, follow_up, turn):
     if overnight:
         overnight = ("The owner hasn't heard this yet; tell them in a short sentence, then "
                      "answer: " + " ".join(overnight))
-    context = "\n\n".join(c for c in (project.context(p) if p else None, note, overnight)
-                          if c) or None
+    context = "\n\n".join(c for c in (project.context(p) if p else None, note, overnight,
+                                       dropped and local_task.dropped_note(dropped)) if c) or None
 
     def think():
         try:

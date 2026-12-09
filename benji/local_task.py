@@ -382,6 +382,17 @@ def offer(channel, request, name="", images=()):
                             "images": list(images), "at": time.monotonic()}
 
 
+def dropped_note(offered):
+    """For Claude, when the owner's answer to "Local task, sir?" was neither a yes nor a no
+    ("save it in my OneDrive"): the offer is gone, and it must neither pretend the task is
+    running nor lose it if the answer meant yes."""
+    return ('Your "Local task, sir?" offer was NOT started: the owner\'s reply wasn\'t a plain yes '
+            f'or no. The task offered: {offered["request"]}\nIf their reply means yes or adds '
+            "details for it (where to save it, what to include), call offer_local_task now with "
+            "asked_for true and the request with their details added. Otherwise answer it as usual. "
+            "Never say the task is running, saved or done unless a tool says so.")
+
+
 def offered_request(offered, extra=""):
     """The request to start for a yes to an offer, with what more the owner said and its images."""
     request = offered["request"] + (f" ({extra})" if extra else "")

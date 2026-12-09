@@ -303,6 +303,19 @@ class Voice(unittest.TestCase):
         voice.local_task.start.assert_not_called()
         self.assertFalse(local_task.has_offer("voice"))
 
+    def test_details_instead_of_a_yes_go_to_claude_with_a_note(self):
+        """7:39pm, 2026-12-08: "save it in my OneDrive" after "Local task, sir?" dropped the
+        offer silently, and Claude said the task was under way."""
+        local_task.offer("voice", "Do ELEC 353 Lab 6", "353 lab 6")
+        voice._last_reply = local_task.QUESTION
+        self.brain.ask.return_value = "Starting it now, sir."
+        self.answer("Hey Benji, save it in my OneDrive", follow_up=True)
+        voice.local_task.start.assert_not_called()
+        context = self.brain.ask.call_args.kwargs["context"]
+        self.assertIn("was NOT started", context)
+        self.assertIn("Do ELEC 353 Lab 6", context)
+        self.assertIn("asked_for true", context)
+
     def test_yes_without_an_offer_is_not_a_task(self):
         with mock.patch.object(voice, "local_answer", return_value="sentinel"):
             answered, turn = self.answer("Yes.")
@@ -370,6 +383,17 @@ class Discord(unittest.TestCase):
         self.assertTrue(request.startswith("solve this\n\nImages"))
         self.assertIn("- /s/2026-12-08 photo.jpg", request)
         self.assertNotIn("/s/", self.sent())  # the reply quotes only what was asked
+
+    def test_details_instead_of_a_yes_reach_claude(self):
+        from benji import discord_bot
+        self.bot.dropped_offer = None
+        self.bot._replied_to = lambda message: None
+        local_task.offer("discord", "write the lab report", "lab report", ["/s/a.jpg"])
+        self.assertFalse(self.local("put it in my OneDrive"))
+        context = discord_bot.BenjiBot._context(self.bot, self.message, [])
+        self.assertIn("was NOT started", context)
+        self.assertIn("write the lab report", context)
+        self.assertIsNone(self.bot.dropped_offer)  # told once
 
     def test_other_messages_go_on(self):
         local_task.offer("discord", "write the lab report", "lab report")
