@@ -30,7 +30,7 @@ from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 
 import anthropic
 
-from benji import config, notify
+from benji import config, notify, token_log
 from benji.tools import gmail, icloud_calendar, zoho
 
 log = logging.getLogger(__name__)
@@ -116,7 +116,9 @@ def enabled():
 def _claude(**kwargs):
     global _client
     _client = _client or anthropic.Anthropic()
-    return _client.messages.create(**kwargs)
+    response = _client.messages.create(**kwargs)
+    token_log.record("job_drafts", response)
+    return response
 
 
 def _own_addresses():

@@ -24,7 +24,7 @@ import threading
 import time
 from datetime import datetime
 
-from benji import config
+from benji import config, token_log
 
 log = logging.getLogger(__name__)
 
@@ -196,6 +196,7 @@ def teach(exchange, feedback):
         messages=[{"role": "user", "content": json.dumps(shown, indent=1)}],
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         thinking={"type": "disabled"})
+    token_log.record("learn", response)
     out = json.loads(next(b.text for b in response.content if b.type == "text"))
     rewrite = exact or out["kind"] == "rewrite"
     data = _load()

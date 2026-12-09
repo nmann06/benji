@@ -53,7 +53,7 @@ from pathlib import Path
 import anthropic
 
 from benji import (alarms, auto_todo, config, extras, health, intake, job_drafts, notify, project,
-                   summons, syllabus_scan)
+                   summons, syllabus_scan, token_log)
 from benji.tools import dnd, gmail, icloud_calendar, onq, sheets, tracker, trello, weather, zoho
 from benji.tools.clock import TZ
 
@@ -167,6 +167,7 @@ def _claude(system, text, max_tokens, model=None, effort="low", thinking="disabl
         model=model or config.CLAUDE_MODEL, max_tokens=max_tokens, system=system,
         messages=[{"role": "user", "content": text}],
         output_config={"effort": effort}, thinking={"type": thinking})
+    token_log.record("proactive", response)
     return " ".join(b.text for b in response.content if b.type == "text").strip()
 
 

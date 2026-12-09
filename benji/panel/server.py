@@ -18,7 +18,8 @@ from aiohttp import web
 
 from benji import settings
 from benji.panel import corrections
-from benji.panel import hooks, power, reports, wake, wake_tuning
+from benji import token_log
+from benji.panel import claude_usage, hooks, power, reports, wake, wake_tuning
 
 log = logging.getLogger("benji.panel")
 
@@ -46,6 +47,7 @@ TASKS = web.AppKey("tasks", list)
 RECORDER = web.AppKey("recorder", wake.Recorder)
 RETRAIN = web.AppKey("retrain", wake.Retrain)
 SAMPLER = web.AppKey("sampler", power.Sampler)
+PLAN = web.AppKey("plan", claude_usage.PlanSampler)
 TUNING = web.AppKey("tuning", wake_tuning.Tuning)
 
 
@@ -667,6 +669,19 @@ async def post_power_config(request):
     return web.json_response({"config": config})
 
 
+# Usage: Benji's own API tokens, and the owner's Claude plan
+
+async def get_usage(request):
+    try:
+        days = int(request.query.get("days", "14"))
+    except ValueError:
+        raise Fail(400, "days must be a number.") from None
+    days = max(1, min(days, MAX_STATS_DAYS))
+    benji = await asyncio.to_thread(token_log.history, days)
+    plan = await asyncio.to_thread(claude_usage.history, days, request.app[PLAN])
+    return web.json_response({"benji": benji, "claude": plan})
+
+
 # Wake word
 
 async def get_wake(request):
@@ -778,6 +793,9 @@ async def _start_hub(app):
     task = asyncio.create_task(app[SAMPLER].run())
     app[TASKS].append(task)
     task.add_done_callback(app[TASKS].remove)
+    task = asyncio.create_task(app[PLAN].run())
+    app[TASKS].append(task)
+    task.add_done_callback(app[TASKS].remove)
     task = asyncio.create_task(watch_benji())
     app[TASKS].append(task)
     task.add_done_callback(app[TASKS].remove)
@@ -798,7 +816,7 @@ def create_app(token):
     app = web.Application(middlewares=[guard])
     app[TOKEN], app[HUB], app[JOBS], app[TASKS] = token, hooks.Hub(), {}, []
     app[RECORDER], app[RETRAIN], app[SAMPLER] = wake.Recorder(), wake.Retrain(), power.Sampler()
-    app[TUNING] = wake_tuning.Tuning()
+    app[TUNING], app[PLAN] = wake_tuning.Tuning(), claude_usage.PlanSampler()
     app.on_startup.append(_start_hub)
     app.on_shutdown.append(_close_streams)
     app.on_cleanup.append(_stop_tasks)
@@ -835,6 +853,7 @@ def create_app(token):
     r.add_get("/api/stats", get_stats)
     r.add_get("/api/power", get_power)
     r.add_post("/api/power/config", post_power_config)
+    r.add_get("/api/usage", get_usage)
     r.add_get("/api/wake", get_wake)
     r.add_post("/api/wake/record", wake_record)
     r.add_post("/api/wake/record/stop", wake_record_stop)

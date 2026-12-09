@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
-from benji import config, extras, notify
+from benji import config, extras, notify, token_log
 from benji.tools import gmail, icloud_calendar, onq, trello
 from benji.tools.clock import TZ
 
@@ -156,6 +156,7 @@ def _ask(digest):
         model=config.CLAUDE_MODEL, max_tokens=16000, system=PROMPT,
         messages=[{"role": "user", "content": digest}],
         output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}})
+    token_log.record("intake", response)
     if response.stop_reason != "end_turn":
         log.warning("intake: Claude stopped with %s; adding nothing", response.stop_reason)
         return {"todos": [], "events": [], "done": [], "dates": []}

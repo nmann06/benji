@@ -246,6 +246,8 @@ input:focus-visible, select:focus-visible { outline-offset: 0; }
 /* Stats */
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 1rem; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.8rem; margin-bottom: 1rem; }
+.usage-section { margin: 1.8rem 0 0.7rem; font-size: 1.25rem; }
+.usage-section:first-child { margin-top: 0.4rem; }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 0.9rem 1.1rem; }
 .tile-label { color: var(--ink2); font-size: 0.88rem; }
 .tile-value { font-size: 2.1rem; font-weight: 650; line-height: 1.15; letter-spacing: -0.01em; }

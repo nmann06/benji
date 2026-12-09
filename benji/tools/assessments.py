@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 
-from benji import config, tools
+from benji import config, token_log, tools
 from benji.tools import icloud_calendar, onq, tool
 from benji.tools.clock import TZ
 
@@ -76,6 +76,7 @@ def build():
         r = client.messages.create(
             model=EXTRACT_MODEL, max_tokens=16000, tools=[RECORD],
             messages=[{"role": "user", "content": f"{EXTRACT}\n\n<syllabus>\n{text}\n</syllabus>"}])
+        token_log.record("assessments", r)
         items = next(b.input for b in r.content if b.type == "tool_use")["items"]
         return [{"course": onq.short_code(course)} | {f: i.get(f, "") for f in FIELDS[1:]}
                 for i in items]

@@ -25,7 +25,7 @@ function roundedTop(x, y, w, hgt, r) {
   return `M${x},${y + hgt}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + hgt}Z`;
 }
 
-// spec: { kind: "columns"|"stacked"|"lines", days: [{label, full}], series: [{name, slot, values}], unit, fmt, yMax }
+// spec: { kind: "columns"|"stacked"|"lines", days: [{label, full}], series: [{name, slot, values}], unit, fmt, yMax, sparseLabels }
 export function chart(spec, width) {
   const m = { l: 44, r: spec.kind === "lines" ? 104 : 12, t: 10, b: 26 };
   const H = 220;
@@ -35,7 +35,7 @@ export function chart(spec, width) {
   const slot = pw / Math.max(1, n);
   const totals = spec.days.map((_, i) => spec.series.reduce((a, se) => a + (se.values[i] || 0), 0));
   const rawMax = spec.kind === "stacked" ? Math.max(...totals, 0) : Math.max(...spec.series.flatMap((se) => se.values.map((v) => v || 0)), 0);
-  const yMax = niceMax(rawMax);
+  const yMax = spec.yMax ?? niceMax(rawMax);
   const y = (v) => m.t + ph - (v / yMax) * ph;
   const cx = (i) => m.l + slot * (i + 0.5);
   const svg = s("svg", { class: "chart-svg", viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": spec.title });
@@ -48,9 +48,13 @@ export function chart(spec, width) {
     svg.append(s("text", { class: "tick", x: m.l - 8, y: yy + 4, "text-anchor": "end", text: spec.axisFmt ? spec.axisFmt(v) : String(Math.round(v * 100) / 100) }));
   }
   // x labels, thinned to avoid collisions
+  // (sparseLabels: only some points are labelled, e.g. each midnight; draw those that fit)
   const every = Math.max(1, Math.ceil(64 / slot));
+  let lastX = -Infinity;
   spec.days.forEach((d, i) => {
-    if ((n - 1 - i) % every === 0) svg.append(s("text", { class: "tick", x: cx(i), y: H - 6, "text-anchor": "middle", text: d.label }));
+    if (spec.sparseLabels ? !d.label || cx(i) - lastX < 64 : (n - 1 - i) % every !== 0) return;
+    lastX = cx(i);
+    svg.append(s("text", { class: "tick", x: cx(i), y: H - 6, "text-anchor": "middle", text: d.label }));
   });
 
   const marks = s("g", {});

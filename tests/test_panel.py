@@ -23,7 +23,7 @@ import numpy as np
 from aiohttp.test_utils import TestClient, TestServer
 
 from benji import events, settings
-from benji.panel import hooks, power, reports, server
+from benji.panel import claude_usage, hooks, power, reports, server
 
 TOKEN = "test-token-not-a-real-one"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -56,7 +56,8 @@ class Panel(unittest.IsolatedAsyncioTestCase):
                         mock.patch.object(events, "SOCKET", self.dir / "s.sock"),
                         mock.patch.object(hooks, "RETRY_SECONDS", 0.05),
                         mock.patch.object(server, "_run", run),
-                        mock.patch.object(power.Sampler, "run", mock.AsyncMock())):
+                        mock.patch.object(power.Sampler, "run", mock.AsyncMock()),
+                        mock.patch.object(claude_usage.PlanSampler, "run", mock.AsyncMock())):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(events.stop)

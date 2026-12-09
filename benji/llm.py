@@ -17,7 +17,7 @@ from pathlib import Path
 import anthropic
 import httpx2
 
-from benji import config, learn, mandarin, notify, tools
+from benji import config, learn, mandarin, notify, token_log, tools
 from benji.tools.clock import get_time_and_date
 
 log = logging.getLogger(__name__)
@@ -257,6 +257,7 @@ class Brain:
         except anthropic.APIError as e:
             log.warning("couldn't warm the cache: %s", e)
             return
+        token_log.record(f"warmup:{self.channel}", response)
         u = response.usage
         log.info("cache warmed in %.2fs: %d tokens already cached, %d added",
                  time.perf_counter() - start, u.cache_read_input_tokens or 0,
@@ -333,6 +334,9 @@ class Brain:
                             if on_text:
                                 on_text(event.delta.text)
                 response = stream.get_final_message()
+            token_log.record(self.channel, response)
+            for model, usage in stream.losers():  # the copies dropped still read the prompt
+                token_log.record(self.channel, model=model, usage=usage)
             trace["said"].append(said)
             u = response.usage
             request.update(done=time.perf_counter(), stop=response.stop_reason, out=u.output_tokens,
@@ -481,6 +485,7 @@ class _Race:
         self._client, self._params = client, params
         self._events = queue.Queue()  # (copy, "event" / "done" / "error", the item)
         self._winner = None
+        self._started = {}  # copy -> its message_start message (the model and the prompt's tokens)
         self._closed = False
         self._final = None
         self._threads = [threading.Thread(target=self._run, args=(i,), name=f"claude-{i}",
@@ -498,6 +503,8 @@ class _Race:
         try:
             with self._client.messages.stream(**self._params) as stream:
                 for event in stream:
+                    if event.type == "message_start":
+                        self._started[i] = event.message
                     if self._closed or self._winner not in (None, i):
                         return  # lost or no longer wanted: leaving closes the connection
                     self._events.put((i, "event", event))
@@ -532,6 +539,12 @@ class _Race:
 
     def get_final_message(self):
         return self._final
+
+    def losers(self):
+        """(model, usage) of each copy that started but wasn't followed: billed for reading the
+        prompt (and the little it wrote before it was dropped, which isn't known)."""
+        return [(m.model, m.usage) for i, m in list(self._started.items())
+                if i != self._winner and getattr(m, "usage", None) is not None]
 
 
 def _run_tools(calls):

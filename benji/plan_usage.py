@@ -8,7 +8,8 @@ benji.prewarm, the child gets no API key or other Claude setting, so it reads th
 usage (the owner's login), never the API's. --strict-mcp-config and --no-session-persistence:
 no MCP servers started, and no conversation left behind.
 
-    python -m benji.plan_usage      prints what it reads
+    python -m benji.plan_usage          prints what it reads
+    python -m benji.plan_usage --json   the same as JSON, resets as epoch seconds (the panel's sampler)
 """
 
 import json
@@ -98,6 +99,16 @@ def read(timeout=TIMEOUT):
 
 
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--json"]:
+        try:
+            found = read()
+        except RuntimeError as e:
+            sys.exit(str(e))
+        print(json.dumps({name: window and {"percent": window["percent"],
+                                            "resets": window["resets"] and window["resets"].timestamp()}
+                          for name, window in found.items()}))
+        sys.exit()
     for name, window in read().items():
         print(f"{name}: " + (f"{window['percent']:g}%, resets {window['resets']:%a %b %d %H:%M %Z}"
                              if window and window["resets"] else str(window)))

@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 
 import anthropic
 
-from benji import intake, notify
+from benji import intake, notify, token_log
 from benji.tools import icloud_calendar, onq, trello
 
 log = logging.getLogger(__name__)
@@ -106,6 +106,7 @@ def _ask(text):
         model=MODEL, max_tokens=16000, system=PROMPT,
         messages=[{"role": "user", "content": text}],
         output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}})
+    token_log.record("syllabus_scan", response)
     if response.stop_reason != "end_turn":
         raise RuntimeError(f"Claude stopped with {response.stop_reason}")
     return json.loads(next(b.text for b in response.content if b.type == "text"))
