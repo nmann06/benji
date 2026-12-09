@@ -58,7 +58,7 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
    `~/benji/.venv`, which I wasn't allowed to install; the reader is a few lines once it's there.
 5. **False wakes:** reports peaked on Nov 29–30 (4–5 a day). After the Nov 30 retrain, false
    wakes dropped to 1–3 a day, but missed wakes rose (2–3 a day on Dec 6–8). The thresholds are
-   0.82 for "hey benji" and 0.6 for "benji". Rebalancing them belongs in the Panel's wake-tuning
+   0.82 for both "hey benji" and "benji" (as Benji logs at startup). Rebalancing them belongs in the Panel's wake-tuning
    page, with your clips, not done blind overnight.
 6. **"Wrapper knows when it's tmuxed and won't ask questions":** needs a decision. One reading:
    a window whose tmux session has no one attached behaves as unattended (questions get "use your
