@@ -3,7 +3,7 @@ asks "Local task, sir?"; the owner's yes is heard by the voice loop or the Disco
 Claude, and they start it."""
 
 from benji import local_task
-from benji.tools import asker, tool
+from benji.tools import asker, tool, windows
 
 
 @tool("Offer to do a piece of work as a local task: a Claude Code session in a window on this "
@@ -61,13 +61,27 @@ def local_task_status(which):
         return (f"No local task matches {which!r}." if which.strip() else "No local tasks yet.")
     out = []
     for entry in entries:
-        state = "still working (window open)" if local_task.is_running(entry["session_id"]) \
-            else "finished (window closed)"
+        state = _state(entry)
         last = local_task.last_message(entry, limit=1200 if which.strip() else 400)
         out.append(f"- {entry.get('name')} (started {entry.get('time', '?')[:16].replace('T', ' ')}, "
                    f"from {entry.get('source') or '?'}): {state}."
                    + (f"\n  Last message: {last}" if last else "\n  No messages yet."))
     return "\n".join(out)
+
+
+def _state(entry):
+    """How a task's window is doing, from its presence record (benji.tools.windows)."""
+    window = next((w for w in windows.windows() if w.get("session") == entry["session_id"]), None)
+    if window is None:
+        return ("still open (window running)" if local_task.is_running(entry["session_id"])
+                else "finished (window closed)")
+    if window.get("waiting"):
+        return "waiting for an answer in its window"
+    if window.get("busy"):
+        return "still working (window open)"
+    if window.get("failed"):
+        return "stopped on an error (window left open; reopen or carry on in it)"
+    return "done (window still open, closing by itself)"
 
 
 @tool("Open a local task's conversation in a window on hyde again, so the owner can look at "

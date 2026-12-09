@@ -452,14 +452,25 @@ class Finished(unittest.TestCase):
         self.assertEqual(local_task.last_message(local_task.find("lab 6")), "")
 
     def test_status(self):
-        with mock.patch.object(local_task, "is_running", side_effect=lambda sid: sid == "bbbb-2"):
+        with mock.patch.object(local_task, "is_running", side_effect=lambda sid: sid == "bbbb-2"), \
+                mock.patch.object(local_tasks.windows, "windows", return_value=[]):
             said = local_tasks.local_task_status("")
             one = local_tasks.local_task_status("pcb")
-        self.assertIn("353 lab 6 (started 2026-12-08 19:00, from voice): still working", said)
+        self.assertIn("353 lab 6 (started 2026-12-08 19:00, from voice): still open", said)
         self.assertIn("PCB lab report", said)
         self.assertIn("finished (window closed)", one)
         self.assertIn("Done: saved in OneDrive.", one)
         self.assertNotIn("lab 6", one)
+
+    def test_status_from_the_window(self):
+        """An open window's presence record (benji_code/presence.py) says how it's doing."""
+        for record, expected in (({"busy": True}, "still working"),
+                                 ({"busy": True, "waiting": True}, "waiting for an answer"),
+                                 ({"busy": False, "failed": True}, "stopped on an error"),
+                                 ({"busy": False}, "done (window still open")):
+            with mock.patch.object(local_tasks.windows, "windows",
+                                   return_value=[{"session": "aaaa-1", **record}]):
+                self.assertIn(f"from discord): {expected}", local_tasks.local_task_status("pcb"))
 
     def test_reopen(self):
         with mock.patch.object(local_task, "is_running", return_value=False), \
