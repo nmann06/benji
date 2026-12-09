@@ -48,6 +48,8 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
 - **Misheard alarms:** "Set a 7" got "Alarms aren't mine to set, sir. You can tell Benji
   directly", which makes no sense when you're talking to Benji. Now it says it didn't catch the
   alarm and asks for it again.
+- **"Is mom right about…?":** Benji said it couldn't see her message without looking. It now
+  checks recent texts, email and its own history first.
 - **"Missed week" / "Miss Wick":** these now get "Do you mean missed wake?", as "False week"
   already got "Do you mean false wake?".
 
