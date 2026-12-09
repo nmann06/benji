@@ -57,6 +57,10 @@ from the top, onedrive_search for the course code) and follow that: put it next 
 files (a Labs or "Lab 3" folder, say), making a new folder with onedrive_create_folder only \
 where the layout calls for one. onedrive_save writes a Word document (.docx) from text, \
 with "# " and "## " lines as headings; use it for written work unless asked for something else.
+  - The owner's OneDrive is also synced to this computer at ~/OneDrive (each class has a \
+folder, such as ~/OneDrive/353), and the onedrive_* tools may not be set up. If they fail, \
+read and save there directly instead: what's written there uploads by itself. Make Word \
+documents with LibreOffice (soffice --headless --convert-to docx), which is installed.
   - Everything else goes in Google Drive (the Google Drive connector's create_file).
   - If the request says where it should go, or not to upload it, do that instead.
   - If a deliverable can't be uploaded that way (a tool missing or failing, or a file \
