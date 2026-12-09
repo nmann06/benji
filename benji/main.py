@@ -45,6 +45,8 @@ def main():
     timers.restore()  # timers that were running before a restart
     from benji import mcp_server
     mcp_server.start()  # Claude sessions on any device, through Tailscale Funnel
+    from benji import memtrim
+    memtrim.start_periodic()  # freed memory back to the system every half hour
     if config.VOICE_ENABLED:
         threading.Thread(target=_voice, name="voice", daemon=True).start()
     if config.DISCORD_TOKEN and not config.DISCORD_OWNER_ID:
