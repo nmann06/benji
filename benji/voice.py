@@ -313,7 +313,7 @@ _REPORTS_MAYBE = {
                   r"force|phil s) ?(?:wake|wakes|week|weeks|weak|wick|wig|walk|woke|work|wait|way|wage|"
                   r"quake|lake|make|rake|bake)",
     # "Missed week", "Miss Wick" (2026-12-02, twice in a row)
-    "missed_wake": r"(?:missed|mist|miss|missus|mr|mister|myst) ?(?:week|weeks|weak|wick|wig|walk|"
+    "missed_wake": r"(?:missed|mist|miss|missus|mr|mister|myst) ?(?:week|weeks|weak|weight|wick|wig|walk|"
                    r"woke|work|wait|wade|wage|quake|lake|wakes)",
 }
 # "I said Miss Wick": said again after Benji didn't follow.
