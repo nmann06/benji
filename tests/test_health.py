@@ -62,6 +62,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(extras, "health_checks", lambda: self.extra),
                   mock.patch.object(notify, "post", self.posted.append),
                   mock.patch.object(config, "DISCORD_TOKEN", "token"),
+                  mock.patch.object(config, "ONEDRIVE_FOLDER", self.dir / "OneDrive"),
                   mock.patch.object(config, "VOICE_ENABLED", True)):
             p.start()
             self.addCleanup(p.stop)
@@ -76,6 +77,12 @@ class Base(unittest.TestCase):
 
 
 class Scan(Base):
+    def test_onedrive_through_the_synced_folder(self):
+        (self.dir / "OneDrive").mkdir()  # not set up, but the onedrive_* tools use this instead
+        got = self.by_id(health.scan())
+        self.assertEqual(got["int-onedrive"]["status"], "ok")
+        self.assertIn("synced folder", got["int-onedrive"]["detail"])
+
     def test_everything_up(self):
         saved = health.scan()
         got = self.by_id(saved)

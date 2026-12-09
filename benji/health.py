@@ -162,6 +162,9 @@ def _unit(unit, name, system, purpose):
 
 def _integration(spec, configured):
     from benji import integrations
+    if not configured and spec["id"] == "onedrive" and config.ONEDRIVE_FOLDER.is_dir():
+        return result("int-onedrive", "Connections", spec["name"], "ok",
+                      f"Not set up, so Benji uses the synced folder {config.ONEDRIVE_FOLDER} instead.")
     if not configured:
         return result(f"int-{spec['id']}", "Connections", spec["name"], "off", "Not set up.")
     r = integrations.test(spec["id"])

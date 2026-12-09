@@ -109,6 +109,9 @@ ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID", "")  # Entra app registrati
 # Which accounts can sign in: common (any), consumers (personal), organizations, or a
 # school or work tenant such as queensu.ca
 ONEDRIVE_TENANT = os.getenv("ONEDRIVE_TENANT", "common")
+# The OneDrive folder the onedrive client (onedrive.service) keeps synced on hyde: the onedrive_*
+# tools use it while the API above isn't set up.
+ONEDRIVE_FOLDER = Path(os.getenv("ONEDRIVE_FOLDER", "~/OneDrive")).expanduser()
 SMITH_USER = os.getenv("SMITH_USER", "")  # smithlearning.ca login, so expired sessions renew
 SMITH_PASSWORD = os.getenv("SMITH_PASSWORD", "")
 # Kasa account, only so the switches log in again by themselves if the saved login expires;

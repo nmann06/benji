@@ -1,5 +1,9 @@
 """OneDrive: list, search and read files, make folders and save new files (Microsoft Graph).
 
+Until the API is set up (below), the same tools work on the folder the OneDrive client
+(onedrive.service) keeps synced on hyde, config.ONEDRIVE_FOLDER (~/OneDrive): what's saved there
+uploads by itself.
+
 Never deletes, moves or overwrites anything: a new file whose name is taken gets a number added.
 One-time setup (README): register an app in the Microsoft Entra admin center, put its client
 ID in .env as ONEDRIVE_CLIENT_ID, then
@@ -10,9 +14,13 @@ in data/onedrive-token.json and renews itself.
 
 import io
 import json
+import os
+import re
 import sys
 import threading
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 
 import requests
@@ -97,10 +105,58 @@ def _entry(item, parent=""):
     return entry
 
 
+# The synced folder, while the API isn't set up --------------------------------------------------
+
+def _local():
+    """The synced OneDrive folder to use instead of the API, or None (the API's set up, or there's
+    no such folder)."""
+    if config.ONEDRIVE_CLIENT_ID and TOKEN_FILE.exists():
+        return None
+    root = config.ONEDRIVE_FOLDER
+    return root if root.is_dir() else None
+
+
+def _local_path(root, path):
+    """path (from the top of OneDrive) inside root; ValueError if it would lead out of it."""
+    full = (root / path.strip().strip("/")).resolve()
+    if full != root.resolve() and root.resolve() not in full.parents:
+        raise ValueError("That path isn't in OneDrive")
+    return full
+
+
+def _local_entry(path, root=None):
+    stat = path.stat()
+    entry = {"name": path.name, "type": "folder" if path.is_dir() else "file",
+             "modified": datetime.fromtimestamp(stat.st_mtime, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
+    if root is not None:
+        entry["path"] = str(path.relative_to(root))
+    if path.is_dir():
+        entry["items"] = sum(1 for p in path.iterdir() if not p.name.startswith("."))
+    else:
+        entry["size_kb"] = round(stat.st_size / 1024)
+    return entry
+
+
+def _free_name(path):
+    """path, or with " (2)", " (3)"... added if it's taken: nothing is ever replaced."""
+    stem, n = path.stem, 2
+    while path.exists():
+        path, n = path.with_name(f"{stem} ({n}){path.suffix}"), n + 1
+    return path
+
+
+
 @tool("List what's in a OneDrive folder.",
       path={"type": "string", "description": "Folder path from the top of OneDrive, e.g. "
             "'School/ELEC 324'; empty for the top"})
 def onedrive_list(path):
+    if (root := _local()) is not None:
+        folder = _local_path(root, path)
+        if not folder.is_dir():
+            raise ValueError(f"No folder {path!r} in OneDrive")
+        items = sorted((p for p in folder.iterdir() if not p.name.startswith(".")),
+                       key=lambda p: (p.is_file(), p.name.lower()))
+        return [_local_entry(p) for p in items] or "That folder is empty."
     items = _graph("GET", _item(path) + "/children", params={"$top": 200})["value"]
     return [_entry(i) for i in items] or "That folder is empty."
 
@@ -108,6 +164,17 @@ def onedrive_list(path):
 @tool("Search the owner's OneDrive for files and folders by name or content.",
       query={"type": "string"})
 def onedrive_search(query):
+    if (root := _local()) is not None:  # by name: every word of the query in the file's path
+        words = [re.compile(r"(?<![a-z0-9])" + re.escape(w)) for w in query.lower().split()]
+        found = []
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for name in [*dirs, *sorted(files)]:
+                path = Path(folder) / name
+                if not name.startswith(".") and all(w.search(str(path.relative_to(root)).lower()) for w in words):
+                    found.append(path)
+        found.sort(key=lambda p: not all(w.search(p.name.lower()) for w in words))  # the name itself first
+        return [_local_entry(p, root) for p in found[:25]] or f"Nothing in OneDrive matches {query!r}."
     found = _graph("GET", f"/me/drive/root/search(q='{quote(query.replace(chr(39), chr(39) * 2))}')",
                    params={"$top": 25})["value"]
     out = []
@@ -121,7 +188,13 @@ def onedrive_search(query):
       "file (Markdown, CSV, Python, MATLAB, C, LaTeX...).",
       path={"type": "string", "description": "File path from the top of OneDrive"})
 def onedrive_read(path):
-    data = _graph("GET", _item(path) + "/content", raw=True).content
+    if (root := _local()) is not None:
+        file = _local_path(root, path)
+        if not file.is_file():
+            raise ValueError(f"No file {path!r} in OneDrive")
+        data = file.read_bytes()
+    else:
+        data = _graph("GET", _item(path) + "/content", raw=True).content
     name = path.lower()
     if name.endswith(".docx"):
         import docx
@@ -148,6 +221,13 @@ def onedrive_create_folder(path):
     parts = [p for p in path.strip("/").split("/") if p.strip()]
     if not parts:
         raise ValueError("Give a folder path")
+    if (root := _local()) is not None:
+        folder = _local_path(root, path)
+        if folder.is_dir():
+            return f"{path} already exists."
+        folder.mkdir(parents=True)
+        notify.record(f"📁 Made OneDrive folder {path}")
+        return f"Made {path}."
     made = []
     for n in range(len(parts)):
         here = "/".join(parts[:n + 1])
@@ -188,6 +268,14 @@ def onedrive_save(path, text):
                                          "wordprocessingml.document")
     else:
         data, kind = text.encode(), "text/plain"
+    if (root := _local()) is not None:
+        file = _local_path(root, path)
+        if not file.parent.is_dir():
+            raise ValueError(f"No folder {str(Path(path.strip('/')).parent)!r} in OneDrive: make it first")
+        file = _free_name(file)
+        file.write_bytes(data)
+        notify.record(f"📄 Saved to OneDrive: {file.relative_to(root.resolve())}")
+        return f"Saved {file.name} in OneDrive (it uploads from hyde by itself)."
     item = _graph("PUT", _item(path) + "/content", data=data, headers={"Content-Type": kind},
                   params={"@microsoft.graph.conflictBehavior": "rename"})
     where = item.get("webUrl", "")
