@@ -18,6 +18,10 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
 - **Math:** LaTeX in replies shows as Unicode (ω₀ = 1/√(LC), 45°, V_CC). Copying a reply still
   gives the LaTeX.
 - **Local tasks:** `--close-when-done` closes the window a minute after the task finishes.
+- **Crash and leak when switching quickly:** opening another conversation while the last one's
+  earlier messages were still coming in could crash the window, or keep the old messages in
+  memory for good (204 of them and 230 MB after 18 switches). Fixed: flat at about 130 MB.
+- **Memory:** the window hands freed memory back after each switch and every 10 minutes.
 - The 3 tests that were already failing (they read the real Benji chat log) pass now.
 
 ### Benji
@@ -33,11 +37,20 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
 - **Memory:** the Panel went from 1.3 GB to about 50 MB at rest (it now hands back Whisper's
   memory). Benji's own process is trimmed every 30 minutes (it crept from 1.8 to 2.3 GB).
 - **OnQ:** reads MATLAB `.m` and other source files, which OnQ labels "unknown type".
+- **OneDrive works now:** the `onedrive_*` tools used to fail ("not set up"). Until the API is
+  set up they use `~/OneDrive`, which `onedrive.service` already keeps synced: list, search,
+  read, make folders and save (never replacing a file). Local tasks are told to save class work
+  there too. The Health tab shows it as working through the synced folder.
+- **Misheard alarms:** "Set a 7" got "Alarms aren't mine to set, sir. You can tell Benji
+  directly", which makes no sense when you're talking to Benji. Now it says it didn't catch the
+  alarm and asks for it again.
+- **"Missed week" / "Miss Wick":** these now get "Do you mean missed wake?", as "False week"
+  already got "Do you mean false wake?".
 
 ## Still to do, and what each needs
 
 1. **Lab 6 (ELEC 353), due Wed 11:59 pm:** it never started (see above). Start it with `/local` in
-   Discord or "local task: ..." by voice.
+   Discord or "local task: ..." by voice. It can save into `~/OneDrive/353` now.
 2. **Close the old PCB lab report window(s):** they started before `--close-when-done` existed,
    so they won't close themselves.
 3. **Merge `overnight-2026-12-08`** into your branches once you've looked it over.
@@ -51,9 +64,11 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
    a window whose tmux session has no one attached behaves as unattended (questions get "use your
    judgement", permission prompts are refused after 2 minutes) until you attach again.
 7. **Misheard alarms:** "Set a 7" and "set an alignment" before "Set an alarm for 745" (22:10
-   tonight). Worth a "you misheard me" report each time, so the corrections page can learn them.
+   tonight). Benji now asks for the alarm again instead of the odd reply, but the mishearing
+   itself is Whisper's: a "you misheard me" report each time lets the corrections page learn them.
 8. **Mac VM memory:** 4 GB is the largest single use of RAM. 3 GB is probably enough for
    Messages, but test it while you're around.
-9. **Flaky tests in the window:** `test_keepitgoin_without_a_rate_limit_event` and
-   `test_ctrl_x_s_works_whatever_has_focus` sometimes fail when the whole suite runs on a busy
-   machine; they pass alone.
+9. **Switching conversations, faster still:** about 0.7 s from Enter to the conversation, in
+   one clean change. Most of it is building every older entry up front (only the last 12 are
+   shown at first). Building those only when you scroll up would save about 0.1 s, but it
+   touches how tool runs are tracked, so I left it rather than risk it unattended.
