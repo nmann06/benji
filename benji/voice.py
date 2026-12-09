@@ -312,10 +312,14 @@ _REPORTS_MAYBE = {
     "false_wake": r"(?:false|falls|fall s|fall|fals|fells|fels|fault|faults|ghost|frost|foss|"
                   r"force|phil s) ?(?:wake|wakes|week|weeks|weak|wick|wig|walk|woke|work|wait|way|wage|"
                   r"quake|lake|make|rake|bake)",
+    # "Missed week", "Miss Wick" (2026-12-02, twice in a row)
+    "missed_wake": r"(?:missed|mist|miss|missus|mr|mister|myst) ?(?:week|weeks|weak|wick|wig|walk|"
+                   r"woke|work|wait|wade|wage|quake|lake|wakes)",
 }
-_REPORT_MAYBE_RES = {kind: re.compile(_CANCEL_FILLER + _REPORT_START + rf"(?:{phrases})" + _CANCEL_END)
+# "I said Miss Wick": said again after Benji didn't follow.
+_REPORT_MAYBE_RES = {kind: re.compile(_CANCEL_FILLER + r"(?:i said )?" + _REPORT_START + rf"(?:{phrases})" + _CANCEL_END)
                      for kind, phrases in _REPORTS_MAYBE.items()}
-REPORT_NAMES = {"false_wake": "false wake"}
+REPORT_NAMES = {"false_wake": "false wake", "missed_wake": "missed wake"}
 CONFIRM_SECONDS = 30  # how long "Do you mean false wake?" waits for its yes
 
 

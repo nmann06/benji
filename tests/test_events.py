@@ -547,6 +547,11 @@ class SpokenReports(Hooks):
             self.assertEqual(voice.report_maybe(text), "false_wake", text)
         for text in ("False week starts Monday", "What week is it?", "Play Fall Week."):
             self.assertIsNone(voice.report_maybe(text), text)
+        for text in ("Benji, missed week", "I said Miss Wick", "Mist walk."):
+            self.assertEqual(voice.report_requests(text), [], text)
+            self.assertEqual(voice.report_maybe(text), "missed_wake", text)
+        for text in ("I missed a week of class", "Miss Wick is my teacher", "Text Mr Walker"):
+            self.assertIsNone(voice.report_maybe(text), text)
 
     def answer(self, *said, gap=0.0):
         """_answer each of said in turn: [(what Benji said, its answer)] and the save_report mock."""
