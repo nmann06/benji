@@ -23,7 +23,8 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
   memory for good (204 of them and 230 MB after 18 switches). Fixed: flat at about 130 MB.
 - **Memory:** the window hands freed memory back after each switch and every 10 minutes.
 - **A local task that fails stays open:** a turn ending in an API error (overloaded, say) used to
-  count as done, so the window closed a minute later and looked finished.
+  count as done, so the window closed a minute later and looked finished. `local_task_status`
+  now says whether an open task is working, waiting for an answer, stopped on an error or done.
 - The 3 tests that were already failing (they read the real Benji chat log) pass now.
 
 ### Benji
