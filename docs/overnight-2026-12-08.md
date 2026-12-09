@@ -22,6 +22,8 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
   earlier messages were still coming in could crash the window, or keep the old messages in
   memory for good (204 of them and 230 MB after 18 switches). Fixed: flat at about 130 MB.
 - **Memory:** the window hands freed memory back after each switch and every 10 minutes.
+- **A local task that fails stays open:** a turn ending in an API error (overloaded, say) used to
+  count as done, so the window closed a minute later and looked finished.
 - The 3 tests that were already failing (they read the real Benji chat log) pass now.
 
 ### Benji
@@ -31,7 +33,9 @@ Both repos are on branch `overnight-2026-12-08`, one commit per change, nothing 
 - **Bug that lost Lab 6:** answering "Local task, sir?" with details ("save it in my OneDrive")
   dropped the offer silently, and Benji then said the task was running. Now Benji is told it
   didn't start, and starts it if the reply meant yes.
-- **Discord images:** saved in `~/Pictures/Saved from Discord`, never sent to the API.
+- **Discord images:** saved in `~/Pictures/Saved from Discord`, never sent to the API. Other
+  files (PDFs, documents) now go there too, the same way: before, Benji ignored them without a
+  word. Say if you'd rather it kept to images.
 - **Feature ideas:** "could Benji do X?" gets a card in Jarvis todo (voice, Discord, the window).
 - **`window_status`:** ask Benji how the Benji windows are doing.
 - **Memory:** the Panel went from 1.3 GB to about 50 MB at rest (it now hands back Whisper's
