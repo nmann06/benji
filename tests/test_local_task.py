@@ -169,7 +169,7 @@ class Start(unittest.TestCase):
         self.assertEqual(env["DISPLAY"], ":0")
         self.assertNotIn("BENJI_PROJECT", env)
         self.assertEqual(opts, {"prompt": "do my 353 prelab", "name": "Local task: 353 prelab",
-                                "session-id": started["session_id"], "mode": "auto", "unattended": True,
+                                "session-id": started["session_id"], "mode": "auto", "unattended": True, "close-when-done": True,
                                 "disallowed-tools": "AskUserQuestion",
                                 "append-system-prompt": local_task.LOCAL_TASK_INSTRUCTIONS})
         self.assertEqual(started["where"], "window")
@@ -385,3 +385,74 @@ def discord_bot_local(test, text, saved):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Finished(unittest.TestCase):
+    """Finding a task again, how it went, and reopening it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        data = Path(self.dir.name)
+        self.log = data / "local-tasks.jsonl"
+        for name, value in (("LOG_FILE", self.log), ("SCRIPTS", data / "local-tasks")):
+            p = mock.patch.object(local_task, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        entries = [{"time": "2026-12-08T16:40:20-05:00", "source": "discord", "name": "PCB lab report",
+                    "prompt": "Do the PCB lab report", "session_id": "aaaa-1", "folder": str(data)},
+                   {"time": "2026-12-08T19:00:00-05:00", "source": "voice", "name": "353 lab 6",
+                    "prompt": "do ELEC 353 lab 6", "session_id": "bbbb-2", "folder": str(data)}]
+        self.log.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        home = data / "home"
+        p = mock.patch.dict("os.environ", {"HOME": str(home)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.transcript = local_task.transcript(entries[0])
+        self.transcript.parent.mkdir(parents=True)
+        lines = [{"type": "assistant", "message": {"content": [{"type": "text", "text": "Working on it."}]}},
+                 {"type": "user", "message": {"content": "tool result"}},
+                 {"type": "assistant", "isSidechain": True, "message": {"content": [{"type": "text", "text": "sub"}]}},
+                 {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done: saved in OneDrive."}]}}]
+        self.transcript.write_text("".join(json.dumps(m) + "\n" for m in lines))
+
+    def test_find(self):
+        self.assertEqual(local_task.find("")["session_id"], "bbbb-2")  # the newest
+        self.assertEqual(local_task.find("pcb report")["session_id"], "aaaa-1")
+        self.assertEqual(local_task.find("lab 6")["session_id"], "bbbb-2")
+        self.assertEqual(local_task.find("aaaa")["session_id"], "aaaa-1")
+        self.assertIsNone(local_task.find("chem essay"))
+
+    def test_last_message(self):
+        self.assertEqual(local_task.last_message(local_task.find("pcb")), "Done: saved in OneDrive.")
+        self.assertEqual(local_task.last_message(local_task.find("lab 6")), "")
+
+    def test_status(self):
+        with mock.patch.object(local_task, "is_running", side_effect=lambda sid: sid == "bbbb-2"):
+            said = local_tasks.local_task_status("")
+            one = local_tasks.local_task_status("pcb")
+        self.assertIn("353 lab 6 (started 2026-12-08 19:00, from voice): still working", said)
+        self.assertIn("PCB lab report", said)
+        self.assertIn("finished (window closed)", one)
+        self.assertIn("Done: saved in OneDrive.", one)
+        self.assertNotIn("lab 6", one)
+
+    def test_reopen(self):
+        with mock.patch.object(local_task, "is_running", return_value=False), \
+                mock.patch.object(local_task, "_open", return_value={"where": "window"}) as opened:
+            said = local_tasks.reopen_local_task("pcb")
+        self.assertEqual(said, 'Reopened "PCB lab report" in a window on hyde.')
+        argv = opened.call_args.args[0]
+        script = Path(argv[1]).read_text()
+        self.assertIn("-r aaaa-1", script)
+        self.assertNotIn("--unattended", script)
+
+    def test_reopen_open_one(self):
+        with mock.patch.object(local_task, "is_running", return_value=True), \
+                mock.patch.object(local_task, "_open") as opened:
+            self.assertIn("still open", local_tasks.reopen_local_task("pcb"))
+        opened.assert_not_called()
+
+    def test_is_running_sees_this_process(self):
+        self.assertTrue(local_task.is_running("pytest"))
+        self.assertFalse(local_task.is_running("no-such-session-0f9e8d7c"))

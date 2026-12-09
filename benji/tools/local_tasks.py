@@ -45,3 +45,46 @@ def offer_local_task(request, name, asked_for=False):
     local_task.offer(channel, request, name, images)
     return (f"Reply with exactly \"{local_task.QUESTION}\" and nothing else. Their yes or no "
             "is handled without you.")
+
+
+@tool("How the owner's local tasks are going: the recent ones (or the one asked about), each "
+      "with whether its window is still working on it or it has finished (its window closes "
+      "by itself when done), and its last message, which for a finished task is its summary of "
+      "what it did and where the files are. Use it whenever the owner asks about a local task "
+      "(\"lab 6 update\", \"is the prelab done?\"); never guess.",
+      which={"type": "string", "description": "Words from the task's name or request (\"lab 6\", "
+             "\"353 prelab\"), or empty for the recent ones"})
+def local_task_status(which):
+    entries = [e for e in [local_task.find(which)] if e] if which.strip() else local_task.recent(5)
+    if not entries:
+        return (f"No local task matches {which!r}." if which.strip() else "No local tasks yet.")
+    out = []
+    for entry in entries:
+        state = "still working (window open)" if local_task.is_running(entry["session_id"]) \
+            else "finished (window closed)"
+        last = local_task.last_message(entry, limit=1200 if which.strip() else 400)
+        out.append(f"- {entry.get('name')} (started {entry.get('time', '?')[:16].replace('T', ' ')}, "
+                   f"from {entry.get('source') or '?'}): {state}."
+                   + (f"\n  Last message: {last}" if last else "\n  No messages yet."))
+    return "\n".join(out)
+
+
+@tool("Open a local task's conversation in a window on hyde again, so the owner can look at "
+      "it or carry on with it (finished tasks close their windows by themselves). Only when "
+      "the owner asks to reopen, open or go back to a local task.",
+      which={"type": "string", "description": "Words from the task's name or request, or empty "
+             "for the most recent task"})
+def reopen_local_task(which):
+    entry = local_task.find(which)
+    if entry is None:
+        return f"No local task matches {which!r}."
+    if local_task.is_running(entry["session_id"]):
+        return f"\"{entry.get('name')}\" is still open in its window on hyde."
+    try:
+        opened = local_task.reopen(entry)
+    except RuntimeError as e:
+        return f"Couldn't reopen \"{entry.get('name')}\": {e}."
+    if opened["where"] == "tmux":
+        return (f"Reopened \"{opened['name']}\" in tmux (no desktop): "
+                f"`tmux attach -t {opened['tmux']}`.")
+    return f"Reopened \"{opened['name']}\" in a window on hyde."

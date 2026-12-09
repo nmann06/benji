@@ -11,8 +11,11 @@ heard here, not by Claude (offer/answer): across two turns Claude was found unre
 The window runs unattended (questions answered "use your judgement", unanswered permission
 prompts refused after two minutes), in Claude Code's auto permission mode, with the standing
 instructions below (or data/local-task-instructions.md, if there is one) added to its system
-prompt. Each one is logged in data/local-tasks.jsonl with its session id: `benji -r <id>` in
-the home folder reopens it, and its conversation list shows it as "Local task: <name>".
+prompt. Each one is logged in data/local-tasks.jsonl with its session id. Once it's done and
+has been idle a minute, the window closes by itself (the window's --close-when-done), so a
+finished task doesn't keep a Claude Code running; local_task_status says how it went, and
+reopen_local_task (or `benji -r <id>` in the home folder) opens it again. Its conversation
+list shows it as "Local task: <name>".
 With no desktop session to open a window on, it runs in a tmux session instead.
 """
 
@@ -107,17 +110,17 @@ def window_command(request, name, session_id):
     """The Benji window, sent the request, running unattended. "--opt=value", so a request
     starting with "-" is still a value."""
     return [str(WINDOW), f"--prompt={request}", f"--name=Local task: {name}",
-            f"--session-id={session_id}", "--mode=auto", "--unattended",
+            f"--session-id={session_id}", "--mode=auto", "--unattended", "--close-when-done",
             "--disallowed-tools=AskUserQuestion", f"--append-system-prompt={instructions()}"]
 
 
-def launcher(argv, session_id, name):
+def launcher(argv, session_id, name, script=None):
     """A script that runs argv, as the command for the terminal or tmux. Not argv itself: GTK
     takes options such as --name and --display out of a terminal's command line wherever they
     are, -x or not, and tmux wants one shell command. BENJI_LOCAL_TASK is set in it, since a
     tmux server already running gives a new session its own environment, not the caller's."""
     SCRIPTS.mkdir(parents=True, exist_ok=True)
-    path = SCRIPTS / f"{session_id}.sh"
+    path = SCRIPTS / f"{script or session_id}.sh"
     path.write_text(f"#!/bin/sh\n# A local task (benji/local_task.py)\n"
                     f"export BENJI_LOCAL_TASK={shlex.quote(name)}\nexec {shlex.join(argv)}\n")
     path.chmod(0o700)
@@ -204,25 +207,121 @@ def start(request, name="", source=""):
     name = (name or "").strip() or short_name(request)
     session_id = str(uuid.uuid4())
     argv = launcher(window_command(request, name, session_id), session_id, name)
-    env = dict(os.environ)
-    for key in [k for k in env if k.startswith("CLAUDE")] + ["BENJI_PROJECT", "JARVIS_PROJECT"]:
-        env.pop(key, None)  # never a child of some other Claude Code session
     started = {"name": name, "session_id": session_id}
     with _lock:
-        graphical = graphical_env()
-        if graphical is not None and _open_window(argv, f"Local task: {name}", {**env, **{
-                k: v for k, v in graphical.items() if k in GRAPHICAL}}):
-            started["where"] = "window"
-        else:
-            tmux = "local-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "task")
-            tmux += time.strftime("-%H%M")
-            if not _open_tmux(argv, tmux, env):
-                raise RuntimeError("couldn't open a terminal window or a tmux session")
-            started.update(where="tmux", tmux=tmux)
+        started.update(_open(argv, name))
         _log(started, request, source)
     log.info("local task %r started in a %s (session %s, from %s)", name, started["where"],
              session_id, source or "?")
     return started
+
+
+def _child_env():
+    env = dict(os.environ)
+    for key in [k for k in env if k.startswith("CLAUDE")] + ["BENJI_PROJECT", "JARVIS_PROJECT"]:
+        env.pop(key, None)  # never a child of some other Claude Code session
+    return env
+
+
+def _open(argv, name):
+    """Open argv in a window on the desktop, else a tmux session: {"where", "tmux"}. Call with
+    _lock held."""
+    env = _child_env()
+    graphical = graphical_env()
+    if graphical is not None and _open_window(argv, f"Local task: {name}", {**env, **{
+            k: v for k, v in graphical.items() if k in GRAPHICAL}}):
+        return {"where": "window"}
+    tmux = "local-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "task")
+    tmux += time.strftime("-%H%M")
+    if not _open_tmux(argv, tmux, env):
+        raise RuntimeError("couldn't open a terminal window or a tmux session")
+    return {"where": "tmux", "tmux": tmux}
+
+
+# Finished tasks close their windows by themselves (the window's --close-when-done); these
+# find them again, say how they went and reopen them.
+
+def recent(limit=10):
+    """The newest logged tasks first."""
+    try:
+        lines = LOG_FILE.read_text().splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in reversed(lines):
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            continue
+        if len(entries) >= limit:
+            break
+    return entries
+
+
+def is_running(session_id):
+    """Whether a window (or anything else) has the task's conversation open."""
+    needle = session_id.encode()
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            if needle in (proc / "cmdline").read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def transcript(entry):
+    folder = re.sub(r"[^A-Za-z0-9]", "-", entry.get("folder") or str(FOLDER))
+    return Path("~/.claude/projects").expanduser() / folder / f"{entry['session_id']}.jsonl"
+
+
+def last_message(entry, limit=1200):
+    """The task's last words (its summary, if it finished), or ""."""
+    try:
+        lines = transcript(entry).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("type") != "assistant" or msg.get("isSidechain"):
+            continue
+        content = (msg.get("message") or {}).get("content") or []
+        text = "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text").strip()
+        if text:
+            return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+    return ""
+
+
+def find(which=""):
+    """The newest task whose session id starts with which, or whose name or request has all of
+    its words; the newest task of all for an empty which. None if nothing matches."""
+    which = which.strip().lower()
+    words = _words(which)
+    for entry in recent(200):
+        if not which:
+            return entry
+        if entry.get("session_id", "").startswith(which):
+            return entry
+        haystack = " ".join(_words(f"{entry.get('name', '')} {entry.get('prompt', '')}"))
+        if words and all(re.search(r"\b" + re.escape(w), haystack) for w in words):
+            return entry
+    return None
+
+
+def reopen(entry):
+    """Open a finished task's conversation in a window again (not unattended: it's for the
+    owner). {"name", "session_id", "where", "tmux"}; raises RuntimeError if nothing opened."""
+    session_id, name = entry["session_id"], entry.get("name") or "task"
+    argv = launcher([str(WINDOW), "-r", session_id], session_id, name, script=f"{session_id}-reopen")
+    with _lock:
+        opened = _open(argv, name)
+    log.info("local task %r reopened in a %s", name, opened["where"])
+    return {"name": name, "session_id": session_id, **opened}
 
 
 def _log(started, request, source):
