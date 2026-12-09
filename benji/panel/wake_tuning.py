@@ -30,7 +30,7 @@ import wave
 
 import numpy as np
 
-from benji import events
+from benji import events, memtrim
 from benji.panel import reports, wake
 
 log = logging.getLogger("benji.panel")
@@ -580,11 +580,14 @@ class Tuning:
         finally:
             self._signature, self.finished = sig, time.time()
             self.running, self.step = False, None
+            scorer = None
+            memtrim.trim()  # the wake word models just used, and any Whisper sync loaded
 
     @staticmethod
     def _release_whisper():
         global _whisper
         _whisper = None  # about 0.5 GB, and new reports are rare
+        memtrim.trim()  # else glibc keeps it: the panel stayed at 1.3 GB
 
     def result(self):
         if self._items is None:

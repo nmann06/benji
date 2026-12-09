@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from benji import stt_fixes
+from benji import memtrim, stt_fixes
 from benji.panel import reports
 
 SAMPLE_RATE = 16000
@@ -282,10 +282,14 @@ def _timed_words(samples):
     GPU with Benji (a few seconds for 30 s). Loaded each time, so the panel doesn't keep it."""
     from faster_whisper import WhisperModel
     model = WhisperModel(ALIGN_MODEL, device="cpu", compute_type="int8", cpu_threads=4)
-    segments, _ = model.transcribe(samples.astype(np.float32) / 32768, language="en",
-                                            beam_size=1, word_timestamps=True, vad_filter=True,
-                                            condition_on_previous_text=False)
-    return [(w.word, w.start, w.end) for s in segments for w in s.words or ()]
+    try:
+        segments, _ = model.transcribe(samples.astype(np.float32) / 32768, language="en",
+                                       beam_size=1, word_timestamps=True, vad_filter=True,
+                                       condition_on_previous_text=False)
+        return [(w.word, w.start, w.end) for s in segments for w in s.words or ()]
+    finally:
+        del model
+        memtrim.trim()  # else glibc keeps the model's memory after it's gone
 
 
 def find(timed, texts, around):
