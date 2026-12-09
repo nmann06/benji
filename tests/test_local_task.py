@@ -127,7 +127,7 @@ class Offers(unittest.TestCase):
             local_task.set_images("discord", ())
         offered = local_task.take_offer("discord")
         request = local_task.offered_request(offered, "only part b")
-        self.assertTrue(request.startswith("solve this circuit (only part b)\n\nImages"))
+        self.assertTrue(request.startswith("solve this circuit (only part b)\n\nFiles"))
         self.assertIn("- /p/a.jpg", request)
 
     def test_with_images(self):
@@ -380,7 +380,7 @@ class Discord(unittest.TestCase):
         saved = [Path("/s/2026-12-08 photo.jpg")]
         self.assertTrue(asyncio.run(discord_bot_local(self, "/local solve this", saved)))
         request = self.start.call_args.args[0]
-        self.assertTrue(request.startswith("solve this\n\nImages"))
+        self.assertTrue(request.startswith("solve this\n\nFiles"))
         self.assertIn("- /s/2026-12-08 photo.jpg", request)
         self.assertNotIn("/s/", self.sent())  # the reply quotes only what was asked
 

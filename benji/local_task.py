@@ -355,7 +355,7 @@ def with_images(request, images):
     listed at the end, for the window to open."""
     if not images:
         return request
-    return (request + "\n\nImages the owner sent with this request (saved on this computer; "
+    return (request + "\n\nFiles the owner sent with this request (saved on this computer; "
             "open them with Read):\n" + "\n".join(f"- {p}" for p in images))
 
 

@@ -5,8 +5,8 @@ to one of its messages, or anywhere in a channel named DISCORD_CHANNEL (#jarvis,
 before the rename, until there's a #benji). Only DISCORD_OWNER_ID gets answers; messages from
 anyone else are ignored. Each project (benji.project) gets a thread in that channel; what the
 owner writes there goes to the project. "/local <job>" starts a local task (benji.local_task) on
-hyde straight away. Images the owner sends Benji are saved in DISCORD_SAVE_DIR on hyde; Claude
-is told only their names, never shown them.
+hyde straight away. Images and other files the owner sends Benji are saved in DISCORD_SAVE_DIR on
+hyde; Claude is told only their names, never shown them.
 """
 
 import asyncio
@@ -37,12 +37,6 @@ def _chunks(text):
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".bmp", ".tif", ".tiff"}
 
 
-def is_image(attachment):
-    if (attachment.content_type or "").startswith("image/"):
-        return True
-    return Path(attachment.filename or "").suffix.lower() in IMAGE_SUFFIXES
-
-
 def save_path(folder, filename, when):
     """Where to save an attachment: "<date time> <its name>" in folder, numbered if taken."""
     name = re.sub(r'[/\\\x00-\x1f:*?"<>|]+', "_", Path(filename or "image").name).strip(" .") or "image"
@@ -54,17 +48,16 @@ def save_path(folder, filename, when):
     return path
 
 
-async def save_images(message, folder=None):
-    """Save the message's image attachments in DISCORD_SAVE_DIR; their paths. Only saved on
-    hyde: nothing here sends them to Claude."""
+async def save_attachments(message, folder=None):
+    """Save the message's attachments (images, PDFs, documents...) in DISCORD_SAVE_DIR; their
+    paths. Only saved on hyde: nothing here sends them to Claude."""
     folder = folder or config.DISCORD_SAVE_DIR
-    images = [a for a in message.attachments if is_image(a)]
-    if not images:
+    if not message.attachments:
         return []
     folder.mkdir(parents=True, exist_ok=True)
     when = message.created_at.astimezone()
     saved = []
-    for attachment in images:
+    for attachment in message.attachments:
         path = save_path(folder, attachment.filename, when)
         try:
             await attachment.save(path)
@@ -77,14 +70,19 @@ async def save_images(message, folder=None):
     return saved
 
 
+def _noun(saved):
+    kind = "image" if all(p.suffix.lower() in IMAGE_SUFFIXES for p in saved) else "file"
+    return f"{'an' if kind == 'image' else 'a'} {kind}" if len(saved) == 1 else f"{len(saved)} {kind}s"
+
+
 def saved_note(saved):
-    """What Claude is told about saved images (their names only, never the images)."""
-    noun = "image" if len(saved) == 1 else f"{len(saved)} images"
-    return (f"The owner also sent {noun} with this message, saved on hyde in "
-            f"\"{saved[0].parent}\" ({', '.join(p.name for p in saved)}). You can't see "
-            "it; don't guess what it shows. If their message asks for something to be done that "
-            "probably involves it (solve this, transcribe this, fix this, use what's in it), "
-            "call offer_local_task: a local task can open the image, you can't.")
+    """What Claude is told about saved files (their names only, never what's in them)."""
+    return (f"The owner also sent {_noun(saved)} with this message, saved on hyde in "
+            f"\"{saved[0].parent}\" ({', '.join(p.name for p in saved)}). You can't open "
+            f"{'it' if len(saved) == 1 else 'them'}; don't guess what's in "
+            f"{'it' if len(saved) == 1 else 'them'}. If their message asks for something to be done "
+            "that probably involves it (solve this, transcribe this, fix this, use what's in it), "
+            "call offer_local_task: a local task can open it, you can't.")
 
 
 def _names(channel):
@@ -148,7 +146,7 @@ class BenjiBot(discord.Client):
 
     async def local_task(self, message, text, saved=()):
         """Start a local task for "/local <job>", "local task: <job>" or a yes to "Local task,
-        sir?", and say what was started. Whether text was one of those. saved: images sent with
+        sir?", and say what was started. Whether text was one of those. saved: files sent with
         text, which go along to the task."""
         name = ""
         if m := _LOCAL.match(text):
@@ -239,7 +237,7 @@ class BenjiBot(discord.Client):
         if p is None and not self._addressed(message):
             return
         text = message.content.replace(self.user.mention, "").replace(f"<@!{self.user.id}>", "").strip()
-        saved = await save_images(message)
+        saved = await save_attachments(message)
         if saved:
             await message.add_reaction("📥")
         if not text:
@@ -254,7 +252,7 @@ class BenjiBot(discord.Client):
         if p is not None:
             log.info("discord you (project %s): %s", p.slug, text)
             if saved:
-                text += ("\n\n(" + "; ".join(f'Image saved at "{path}"' for path in saved)
+                text += ("\n\n(" + "; ".join(f'{"Image" if path.suffix.lower() in IMAGE_SUFFIXES else "File"} saved at "{path}"' for path in saved)
                          + ". Don't open it unless the owner asks you to.)")
             queued = await asyncio.get_running_loop().run_in_executor(None, p.send, text)
             # ⏳: waits for the run in progress; 📨: sent now
