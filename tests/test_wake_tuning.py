@@ -256,6 +256,11 @@ class Routes(Panel):
                                t=now)
 
     async def tuned(self):
+        """Press the button, and wait for the run to finish."""
+        await self.ok(await self.post("/api/wake/tuning/run"))
+        return await self.finished()
+
+    async def finished(self):
         for _ in range(200):
             state = await self.ok(await self.get("/api/wake/tuning"))
             if not state["running"]:
@@ -286,13 +291,41 @@ class Routes(Panel):
         saved = json.loads((self.models / "thresholds.json").read_text())
         self.assertEqual(saved, {p: res["suggested"][p] for p in ("hey_benji", "benji")})
         self.assertEqual(limits["hey_benji"]["value"], res["suggested"]["hey_benji"])
-        state = await self.tuned()
+        state = await self.ok(await self.get("/api/wake/tuning"))
         self.assertEqual(state["result"]["phrases"]["not_wake"]["woke_now"], 0)
+
+    async def test_only_worked_out_when_asked(self):
+        state = await self.ok(await self.get("/api/wake/tuning"))
+        self.assertFalse(state["running"])
+        self.assertIsNone(state["result"])
+        self.assertEqual(state["cuts"], [])  # the report isn't cut either
+        self.assertFalse(state["stale"])
+
+        first = (await self.tuned())["result"]
+        self.assertFalse((await self.ok(await self.get("/api/wake/tuning")))["stale"])
+        write_wav(self.dir / "wake-clips" / "not_wake" / "20261130-180099.wav",
+                  np.full(RATE, 3000))
+        state = await self.ok(await self.get("/api/wake/tuning"))
+        self.assertFalse(state["running"])
+        self.assertTrue(state["stale"])
+        self.assertEqual(state["result"]["phrases"]["not_wake"]["clips"], 4)  # not counted yet
+
+        # A panel restart keeps the latest result, and still knows it's out of date.
+        again = wake_tuning.Tuning()
+        self.assertEqual(again.result(), first)
+        self.assertTrue(again.state()["stale"])
+
+        state = await self.tuned()
+        self.assertFalse(state["stale"])
+        self.assertEqual(state["result"]["phrases"]["not_wake"]["clips"], 5)
 
     async def test_leaving_a_cut_out(self):
         [cut] = (await self.tuned())["cuts"]
         body = await self.ok(await self.post(f"/api/wake/cuts/{cut['id']}", {"use": False}))
         self.assertFalse(body["cut"]["use"])
+        state = await self.ok(await self.get("/api/wake/tuning"))
+        self.assertTrue(state["stale"])
+        self.assertEqual(state["result"]["phrases"]["not_wake"]["cuts"], 1)  # until asked
         state = await self.tuned()
         self.assertEqual(state["result"]["phrases"]["not_wake"]["cuts"], 0)
         self.assertFalse(state["cuts"][0]["use"])
@@ -304,7 +337,8 @@ class Routes(Panel):
         await self.failed(await self.post("/api/wake/tuning/apply"), 409)
 
     async def test_every_route_needs_the_token(self):
-        for method, path in (("GET", "/api/wake/tuning"), ("POST", "/api/wake/tuning/apply"),
+        for method, path in (("GET", "/api/wake/tuning"), ("POST", "/api/wake/tuning/run"),
+                             ("POST", "/api/wake/tuning/apply"),
                              ("GET", "/api/wake/cuts/x-cut1/audio"),
                              ("POST", "/api/wake/cuts/x-cut1")):
             response = await self.client.request(method, path, json={})

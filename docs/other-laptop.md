@@ -104,3 +104,40 @@ to be awake.
   https://smartscope.blog/en/ai-development/claude-code-reasoning-subscription-system-integration/
 - The paused June 2026 `claude -p` credit change: https://wmedia.es/en/tips/claude-code-agent-sdk-credit ,
   https://claudefa.st/blog/guide/development/agent-sdk-credit
+
+## The laptop link (built 2026-12-09)
+
+"Pull it up for me", "open it on my laptop", "open my 353 lab report on my laptop": Benji's
+`open_on_computer` tool opens a local task's window, a web page or a file on the Windows laptop
+(or on hyde's own screen when asked).
+
+How: the laptop is the one that connects, so it needs no open port, admin rights or firewall
+rule. `benji_code/laptop_link.py` (in ~/benji-wrapper, copied to the laptop by `benji --update`)
+starts hidden at login (a shortcut in the Startup folder, run by the window's `pythonw.exe`) and
+keeps `ssh nate@100.71.163.55 python3 -I ~/benji/deploy/laptop_link.py listen` open, coming back
+by itself after sleep or a network change. Benji (`benji/laptop.py`) leaves requests in
+`data/laptop-link/queue/`; the listener hands them over and writes back what the laptop said.
+A request the laptop doesn't take within a minute is dropped, so a laptop that wakes up hours
+later doesn't suddenly open things.
+
+- A local task: a terminal on the laptop running `ssh -t hyde tmux -L benji attach -t =benji-N`,
+  the same window, still working (local tasks now always run in the window's own tmux; the
+  terminal on hyde's screen only shows it). A finished task is reopened there with `benji-code -r`.
+- A file in ~/OneDrive opens from the laptop's own synced copy; any other file under hyde's home
+  folder is copied to `%LOCALAPPDATA%\Benji\opened` first.
+- Web pages: http and https only. Programs and scripts (.exe, .ps1, .bat, .lnk, macro Office
+  files...) are never opened, so a web page or email telling Benji to "open" something can't run
+  anything. Only the owner's own words (voice, Discord, the terminal) can open things; it isn't
+  offered to Claude sessions over MCP.
+
+Set up once, on the laptop: update the `benji` command in the PowerShell profile (see
+docs/terminal.md: the `ssh ... cat ~/benji/deploy/benji.ps1 | Add-Content $PROFILE` line, then
+`. $PROFILE`), then run `benji --update`, which also installs and starts the link. `benji link`
+says whether it's running and shows its last log lines (`%LOCALAPPDATA%\Benji\laptop-link.log`).
+The link's ssh runs with BatchMode, so it needs the key to work without a passphrase prompt
+(as `benji` itself does).
+
+Passing words on to a local task: `message_local_task` ("commit and push", "tell it to...")
+puts them in the task window's inbox (benji_code/presence.py), which sends them as a prompt;
+a finished task is reopened on its conversation with them, working alone again. Windows opened
+before the inbox existed get them typed into their tmux, when idle.

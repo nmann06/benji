@@ -120,7 +120,8 @@ _FILLER = r"(?:hey |hi |ok |okay |jarvis |benji |please |can you |could you |wou
 _END = r"(?: please| jarvis| benji| sir| now)*"
 # Whisper hears "eyesight" as "Eye sight", "I sight", "eye site"; and "20 20 20" as "2020 20",
 # "twenty twenty twenty", "20-20-20".
-_EYE = r"(?:eyes? ?sights?|i ?sights?|eye ?sites?|i ?sites?)"
+# "Benji, eyesight" came out as "Benji, I say it." (2026-12-11).
+_EYE = r"(?:eyes? ?sights?|i ?sights?|eye ?sites?|i ?sites?|(?:i|eye|eyes) ?(?:say|sigh|cite|site) ?it)"
 _TTT = r"(?:20|twenty) ?(?:20|twenty) ?(?:20|twenty)"
 _NOUN = rf"(?:the )?(?:{_EYE}|{_TTT})(?: mode)?"
 _ON = re.compile(_FILLER + rf"(?:(?:(?:turn|switch|put) )?on |(?:start|enable|activate|begin|turn|"

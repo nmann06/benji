@@ -758,6 +758,11 @@ async def wake_retrain_stream(request):
 # Wake thresholds and training data from reports (the Improve page)
 
 async def get_tuning(request):
+    return web.json_response(await asyncio.to_thread(request.app[TUNING].state))
+
+
+async def tuning_run(request):
+    """Cut any new reports and work the thresholds out again: only when the owner asks."""
     tuning = request.app[TUNING]
     await asyncio.to_thread(tuning.refresh)
     return web.json_response(await asyncio.to_thread(tuning.state))
@@ -780,7 +785,6 @@ async def cut_use(request):
     cut = await asyncio.to_thread(wake_tuning.set_use, request.match_info["id"], use)
     if cut is None:
         raise Fail(404, "There's no such cut.")
-    await asyncio.to_thread(request.app[TUNING].refresh)
     return web.json_response({"cut": cut})
 
 
@@ -863,6 +867,7 @@ def create_app(token):
     r.add_post("/api/wake/retrain", wake_retrain)
     r.add_get("/api/wake/retrain/stream", wake_retrain_stream)
     r.add_get("/api/wake/tuning", get_tuning)
+    r.add_post("/api/wake/tuning/run", tuning_run)
     r.add_post("/api/wake/tuning/apply", tuning_apply)
     r.add_get("/api/wake/cuts/{id}/audio", cut_audio)
     r.add_post("/api/wake/cuts/{id}", cut_use)

@@ -16,15 +16,27 @@ has been idle a minute, the window closes by itself (the window's --close-when-d
 finished task doesn't keep a Claude Code running; local_task_status says how it went, and
 reopen_local_task (or `benji -r <id>` in the home folder) opens it again. Its conversation
 list shows it as "Local task: <name>".
-With no desktop session to open a window on, it runs in a tmux session instead.
+Each window runs in a session of the window's own tmux (`tmux -L benji`, sessions benji-1,
+benji-2..., started as benji_code/detach.py starts them), and the terminal on hyde's screen only
+shows that session. So closing the terminal doesn't stop the work, and the same window can be
+pulled up on the laptop over ssh (open_on_computer: `tmux -L benji attach -t =benji-3`), or with
+`benji attach` there. With no desktop, it just runs in its session. Without the window's tmux
+(no tmux, or a window too old to have detach.py), it opens in the terminal as before, or a tmux
+session of the default server.
+
+What the owner says to Benji for a task ("tell it to commit and push") goes to it with
+message(): into its window's inbox if it's open (benji_code/presence.py), or as the first
+prompt of the conversation reopened, unattended, if it has closed.
 """
 
+import importlib.util
 import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -74,6 +86,8 @@ LOG_FILE = config.ROOT / "data" / "local-tasks.jsonl"
 SCRIPTS = config.ROOT / "data" / "local-tasks"  # each task's launcher (see launcher())
 WINDOW = Path(os.getenv("LOCAL_TASK_WINDOW", "~/benji-wrapper/benji-code")).expanduser()
 FOLDER = Path(os.getenv("LOCAL_TASK_FOLDER", "~")).expanduser()  # where `benji -r` finds them
+DETACH = WINDOW.parent / "benji_code" / "detach.py"  # the window's tmux (`tmux -L benji`)
+SOCKET = "benji"  # detach.SOCKET
 TERMINALS = ["xfce4-terminal", "gnome-terminal", "xterm"]  # hyde's first
 QUESTION = "Local task, sir?"
 STARTED = "Starting it now, sir."
@@ -110,12 +124,17 @@ def short_name(request):
     return name or "task"
 
 
+def unattended():
+    """The window's options for working alone: what every local task runs with."""
+    return ["--mode=auto", "--unattended", "--close-when-done",
+            "--disallowed-tools=AskUserQuestion", f"--append-system-prompt={instructions()}"]
+
+
 def window_command(request, name, session_id):
     """The Benji window, sent the request, running unattended. "--opt=value", so a request
     starting with "-" is still a value."""
     return [str(WINDOW), f"--prompt={request}", f"--name=Local task: {name}",
-            f"--session-id={session_id}", "--mode=auto", "--unattended", "--close-when-done",
-            "--disallowed-tools=AskUserQuestion", f"--append-system-prompt={instructions()}"]
+            f"--session-id={session_id}", *unattended()]
 
 
 def launcher(argv, session_id, name, script=None):
@@ -204,16 +223,16 @@ def _open_tmux(argv, session, env):
 
 def start(request, name="", source=""):
     """Open a Benji window on the request. Returns {"name", "session_id", "where": "window"
-    or "tmux", "tmux": session name (tmux only)}; raises RuntimeError if neither would start."""
+    (on hyde's screen) or "tmux" (no screen), "tmux": its tmux session, "socket": "benji" (or
+    absent for the default server)}; raises RuntimeError if nothing would start."""
     request = request.strip()
     if not request:
         raise ValueError("No task given")
     name = (name or "").strip() or short_name(request)
     session_id = str(uuid.uuid4())
-    argv = launcher(window_command(request, name, session_id), session_id, name)
     started = {"name": name, "session_id": session_id}
     with _lock:
-        started.update(_open(argv, name))
+        started.update(_open(window_command(request, name, session_id)[1:], name, session_id))
         _log(started, request, source)
     log.info("local task %r started in a %s (session %s, from %s)", name, started["where"],
              session_id, source or "?")
@@ -227,13 +246,63 @@ def _child_env():
     return env
 
 
-def _open(argv, name):
-    """Open argv in a window on the desktop, else a tmux session: {"where", "tmux"}. Call with
-    _lock held."""
+def _detach_module():
+    """The window's benji_code/detach.py, loaded from its file (standard library only), or None
+    if it isn't there or there's no tmux."""
+    if not DETACH.is_file() or not shutil.which("tmux"):
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("benji_detach", DETACH)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception as e:  # noqa: a broken wrapper mustn't stop the task: the old way then
+        log.warning("local task: couldn't load %s: %s", DETACH, e)
+        return None
+    return module if hasattr(module, "revive") else None
+
+
+def _open_detached(args, env):
+    """The window (benji-code with args) in a new detached session of the window's tmux, as
+    detach.py starts one, so it can be attached from anywhere. Its name, or None."""
+    detach = _detach_module()
+    if detach is None:
+        return None
+    scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect"] if shutil.which("systemd-run") else []
+    for _ in range(5):
+        session = detach.next_name({s["name"] for s in detach.sessions([detach.SOCKET])})
+        try:
+            detach.revive(session, str(FOLDER), args, env, scope)
+            return session
+        except OSError as e:
+            if "already there" not in str(e):
+                log.warning("local task: the window's tmux failed: %s", e)
+                return None
+    return None
+
+
+def attach_command(session, socket=SOCKET):
+    """The command that shows a task's tmux session in a terminal."""
+    if socket:
+        return ["tmux", "-L", socket, "attach-session", "-t", f"={session}"]
+    return ["tmux", "attach-session", "-t", f"={session}"]
+
+
+def _open(args, name, session_id, script=None):
+    """Open the window (benji-code with args) for a task: in the window's tmux, shown in a
+    terminal on the desktop if there is one; without that tmux, in a terminal, else a tmux
+    session. {"where", "tmux", "socket"}. Call with _lock held."""
     env = _child_env()
+    title = f"Local task: {name}"
     graphical = graphical_env()
-    if graphical is not None and _open_window(argv, f"Local task: {name}", {**env, **{
-            k: v for k, v in graphical.items() if k in GRAPHICAL}}):
+    shown = {**env, **{k: v for k, v in (graphical or {}).items() if k in GRAPHICAL}}
+    session = _open_detached(args, {**env, "BENJI_LOCAL_TASK": name})
+    if session:
+        opened = {"where": "tmux", "tmux": session, "socket": SOCKET}
+        if graphical is not None and _open_window(attach_command(session), title, shown):
+            opened["where"] = "window"
+        return opened
+    argv = launcher([str(WINDOW), *args], session_id, name, script)
+    if graphical is not None and _open_window(argv, title, shown):
         return {"where": "window"}
     tmux = "local-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "task")
     tmux += time.strftime("-%H%M")
@@ -274,6 +343,49 @@ def is_running(session_id):
         except OSError:
             continue
     return False
+
+
+def _task_pids(session_id):
+    """The processes running the task's conversation: its terminal or tmux command (the launcher
+    script), the window (--session-id, or -r when reopened) and everything under them. Only
+    those argv shapes, so a shell that merely mentions the id (a grep) is left alone."""
+    scripts = {f"{session_id}.sh", f"{session_id}-reopen.sh"}
+    children, roots = {}, set()
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            ppid = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        pid = int(proc.name)
+        children.setdefault(ppid, []).append(pid)
+        if (f"--session-id={session_id}" in argv or any(Path(a).name in scripts for a in argv)
+                or any(a == "-r" and b == session_id for a, b in zip(argv, argv[1:]))):
+            roots.add(pid)
+    roots.discard(os.getpid())
+    found, todo = set(), list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid not in found:
+            found.add(pid)
+            todo.extend(children.get(pid, []))
+    return found
+
+
+def stop(entry):
+    """Close a task's window, stopping its work; its conversation stays, so reopen() can carry
+    on with it. Whether anything was running."""
+    pids = _task_pids(entry["session_id"])
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    if pids:
+        log.info("local task %r stopped (%d processes)", entry.get("name"), len(pids))
+    return bool(pids)
 
 
 def transcript(entry):
@@ -317,15 +429,82 @@ def find(which=""):
     return None
 
 
-def reopen(entry):
-    """Open a finished task's conversation in a window again (not unattended: it's for the
-    owner). {"name", "session_id", "where", "tmux"}; raises RuntimeError if nothing opened."""
+def reopen(entry, prompt=None):
+    """Open a finished task's conversation in a window again: for the owner to look at (not
+    unattended), or, with a prompt, sent that and working on it alone again, as at the start.
+    {"name", "session_id", "where", "tmux", "socket"}; raises RuntimeError if nothing opened."""
     session_id, name = entry["session_id"], entry.get("name") or "task"
-    argv = launcher([str(WINDOW), "-r", session_id], session_id, name, script=f"{session_id}-reopen")
+    args = ["-r", session_id]
+    if prompt:
+        args += [f"--prompt={prompt}", *unattended()]
     with _lock:
-        opened = _open(argv, name)
-    log.info("local task %r reopened in a %s", name, opened["where"])
+        opened = _open(args, name, session_id, script=f"{session_id}-reopen")
+    log.info("local task %r reopened in a %s%s", name, opened["where"], " with a message" if prompt else "")
     return {"name": name, "session_id": session_id, **opened}
+
+
+def window(entry):
+    """The open window's presence record (benji_code/presence.py) for a task, or None."""
+    from benji.tools import windows  # here: benji.tools imports this module
+    found = [w for w in windows.windows() if w.get("session") == entry["session_id"]]
+    found.sort(key=lambda w: (w.get("stale", False), -(w.get("updated") or 0)))
+    return found[0] if found else None
+
+
+INBOX = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "benji-windows" / "inbox"
+FROM = {"voice": "by voice", "discord": "in Discord", "terminal": "in the terminal",
+        "text": "by text"}
+
+
+def relayed(message, channel):
+    """What the window is sent: the owner's words, said to Benji, for it."""
+    how = FROM.get(channel, "")
+    return (f"The owner said this to Benji{' ' + how if how else ''} for you to do, as a message "
+            f"from them: {message.strip()}")
+
+
+def _tmux_type(state, text):
+    """Type text into a window that has no inbox (one opened before there was one) through its
+    tmux, and press Enter. Whether it went."""
+    session, socket = state.get("detached_tmux"), state.get("tmux_socket") or SOCKET
+    pane = state.get("tmux")
+    target = ["-L", socket, "send-keys", "-t", f"={session}:"] if session else (
+        ["send-keys", "-t", pane] if pane else None)
+    if target is None or not shutil.which("tmux"):
+        return False
+    flat = " ".join(text.split())  # one line: an Enter in it would send part of it
+    for keys in (["-l", flat], ["Enter"]):
+        done = subprocess.run(["tmux", *target, *keys], capture_output=True, timeout=10)
+        if done.returncode:
+            return False
+        time.sleep(0.3)
+    return True
+
+
+def message(entry, text, channel=""):
+    """Pass the owner's words on to a task. Returns how: "inbox" (its open window has it),
+    "typed" (typed into an older open window), "reopened" (its window had closed: reopened on
+    it, working alone again; {"where"...} in the second item) or "busy" (an older window, mid-
+    turn, that can't take it now). Raises RuntimeError if it can't be reopened."""
+    text = relayed(text, channel)
+    state = window(entry)
+    if state is not None and not state.get("stale"):
+        if state.get("inbox"):
+            folder = INBOX / str(state["pid"])
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            name = f"{time.time():.6f}-{uuid.uuid4().hex[:8]}.json"
+            tmp = folder / f".{name}.tmp"
+            tmp.write_text(json.dumps({"text": text, "from": channel}))
+            tmp.rename(folder / name)  # not *.json until it's whole: the window reads those
+            return "inbox", None
+        if state.get("busy") or state.get("waiting"):
+            return "busy", None
+        if _tmux_type(state, text):
+            return "typed", None
+        return "busy", None
+    if is_running(entry["session_id"]):  # open, but not a window that says how it is
+        return "busy", None
+    return "reopened", reopen(entry, prompt=text)
 
 
 def _log(started, request, source):
@@ -342,8 +521,9 @@ def described(started, spoken=False):
         if spoken:
             return ("There's no screen to open it on, sir, so it's running in tmux session "
                     f"{started['tmux'].replace('-', ' ')}.")
+        attach = shlex.join(attach_command(started["tmux"], started.get("socket")))
         return (f"Started local task \"{started['name']}\" in tmux (no desktop to open a window "
-                f"on): `tmux attach -t {started['tmux']}`. Session {started['session_id']}.")
+                f"on): `{attach}`. Session {started['session_id']}.")
     if spoken:
         return STARTED
     return (f"Started local task \"{started['name']}\" in a Benji window on hyde. "

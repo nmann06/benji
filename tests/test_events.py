@@ -542,16 +542,29 @@ class SpokenReports(Hooks):
 
     def test_sounds_like_a_report(self):
         for text in ("False week.", "Falls week", "Hey Benji, false weak", "Falsewick",
-                     "False walk.", "Force wake.", "Report a false week"):
+                     "False walk.", "Force wake.", "Report a false week", "False break"):
             self.assertEqual(voice.report_requests(text), [], text)
             self.assertEqual(voice.report_maybe(text), "false_wake", text)
         for text in ("False week starts Monday", "What week is it?", "Play Fall Week."):
             self.assertIsNone(voice.report_maybe(text), text)
-        for text in ("Benji, missed week", "I said Miss Wick", "Mist walk.", "Benji missed weight"):
+        for text in ("Benji, missed week", "I said Miss Wick", "Mist walk.", "Benji missed weight",
+                     "Benji, Miss Wink"):
             self.assertEqual(voice.report_requests(text), [], text)
             self.assertEqual(voice.report_maybe(text), "missed_wake", text)
-        for text in ("I missed a week of class", "Miss Wick is my teacher", "Text Mr Walker"):
+        for text in ("I missed a week of class", "Miss Wick is my teacher", "Text Mr Walker",
+                     "Play Miss Wink by Brooke", "I need a false break pedal"):
             self.assertIsNone(voice.report_maybe(text), text)
+
+    def test_a_sentence_already_said_isnt_said_again(self):
+        # Haiku said "The Mac's screen is open on your laptop, sir." before the tool call and
+        # again after it (2026-12-12): spoken once.
+        texts = voice._Sentences()
+        texts.add("The Mac's screen is open on your laptop, sir.")
+        texts.tool("open_on_computer")
+        texts.add("The Mac's screen is open on your laptop, sir. It may take a moment.")
+        texts.close()
+        self.assertEqual(list(texts), ["The Mac's screen is open on your laptop, sir.",
+                                       "It may take a moment."])
 
     def answer(self, *said, gap=0.0):
         """_answer each of said in turn: [(what Benji said, its answer)] and the save_report mock."""

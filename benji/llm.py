@@ -7,6 +7,7 @@ import contextvars
 import json
 import logging
 import queue
+import re
 import sys
 import threading
 import time
@@ -44,7 +45,23 @@ ask what they wanted; never guess or make up what they asked for. Tests, quizzes
 midterms and exams all mean the same thing: for any of them use get_tests, start with its \
 summary ("Next week you have two quizzes and one test."), then give each with its day and \
 time. "My next midterm" (or quiz, or test) is simply the earliest one, whatever it is called. Give when things start, never when they end, unless asked. If no tool can do what \
-was asked, say so instead of guessing. Don't assume what you don't know (who someone is, what \
+was asked, say so instead of guessing. Earlier replies saying you couldn't do something may be \
+out of date: if one of your tools can do it now, use it, and never say you did something no \
+tool did this turn. Local tasks are Benji windows (Claude Code) on hyde, so "the Benji window" \
+or "it" after you've talked about one is usually a local task. What the owner says for one \
+("commit and push", "tell it to...") goes to it with message_local_task, which does the work \
+there: never tell them to say it in the window themselves. "Pull it up", "open it on my \
+laptop" and the like open a local task, a link or a file with open_on_computer (a file of \
+theirs you don't have the path of: find it first with onedrive_search, passing their words \
+as heard, then open the first result that fits without asking which: "open my 353 lab 6" is \
+that lab's report, "my lab 5 simulation" its LTspice .asc file). You can open files, web pages, \
+local tasks and the Mac VM's screen ("the Mac VM", "the Mac", "the VNC": mac_screen) on the \
+laptop or hyde: never say you can't, and never say you've opened or are \
+opening something unless open_on_computer did it this turn. Hyde, where you run, is the \
+owner's laptop at home and has a battery: its live level is in system_status. "The laptop" \
+or "my laptop" is their Windows laptop: its live level is laptop_battery. Any battery level, \
+or other reading that changes, comes from a tool called this turn, never from an earlier \
+alert, message or reply, which may be stale; if the tool can't read it, say so. Don't assume what you don't know (who someone is, what \
 they meant, why something happened): say what you do know, and that you're not sure if it matters. When \
 the owner refers to something someone said or sent ("is mom right about the formatting?", "what \
 did Sam say?", "the email from my prof"), look for it before saying you can't see it: their \
@@ -78,8 +95,8 @@ calendar say only where and when the first class is and how many classes there a
 plus any labs (events marked lab) with their times. List the classes only if asked to list \
 them; "what classes do I have" still gets the summary. Mention other events as usual.
 - Before using a tool you may say a short phrase such as "Checking your calendar." or \
-"One moment." and nothing else: never say what you need, what you are going to do or why. It \
-is spoken while the tool runs.
+"One moment." and nothing else: never say what you need, what you are going to do or why, and \
+never that you can't do something you're about to use a tool for. It is spoken while the tool runs.
 - The words come from speech recognition and may contain misheard words; go with the most \
 likely meaning.
 - Any Chinese you write is read out by a Mandarin voice, and the rest by your own. Asked what \
@@ -302,7 +319,8 @@ class Brain:
         # so everything before them stays cached. A system message rather than text in the
         # user turn, so it (and the follow-up note) can't read as the owner's words.
         note = (f"It is now {get_time_and_date()} (local time); no tool is needed for the "
-                "current time or date.")
+                "current time or date. Mention it only when it's asked for or matters to "
+                "the answer.")
         if said := self._others():
             note += "\n\n" + OTHERS_NOTE.format(said=said)
         if sent := self._unprompted():
@@ -400,8 +418,17 @@ class Brain:
         since = time.time() - EARLIER_HOURS * 3600
         found = [r for r in learn.exchanges_since(0) if r["channel"] == self.channel
                  and r.get("heard") and r.get("reply") and _when(r) > since][-EARLIER_TURNS:]
+        changed, added = _new_tools()
+        if added:  # its own refusals from before then: copied, even with the note below
+            found = [r for r in found if _when(r) >= changed or not REFUSED.search(r["reply"])]
+
+        def note(r):
+            if _when(r) >= changed or not added:
+                return f"(An earlier exchange, {_clock(_when(r))}.)"
+            return (f"(An earlier exchange, {_clock(_when(r))}, from before you had "
+                    f"{', '.join(added)}: anything you said you couldn't do then, those may do now.)")
         return [[{"role": "user", "content": r["heard"]},
-                 {"role": "system", "content": f"(An earlier exchange, {_clock(_when(r))}.)"},
+                 {"role": "system", "content": note(r)},
                  {"role": "assistant", "content": r["reply"]}] for r in found]
 
     def _others(self):
@@ -460,6 +487,37 @@ def window_turns(tail=40000):
 
 def window_turns_all():
     return window_turns(tail=2_000_000)
+
+
+TOOL_NAMES = config.ROOT / "data" / "tool-names.json"
+REFUSED = re.compile(r"\b(?:I can't|I cannot|I can not|I'm not able|I am not able|I'm unable|"
+                     r"I don't have (?:a|any) (?:tool|way))\b", re.I)
+_tools_seen = None
+
+
+def _new_tools():
+    """(when the tools last gained any, [the ones gained then]), kept in data/tool-names.json
+    so earlier exchanges from before then can be marked: Claude copies its own earlier "I can't
+    do that" when it can now."""
+    global _tools_seen
+    if _tools_seen is not None:
+        return _tools_seen
+    names = sorted(tools.REGISTRY)
+    try:
+        saved = json.loads(TOOL_NAMES.read_text())
+        known, changed, added = set(saved["names"]), float(saved["changed"]), saved.get("added") or []
+    except (OSError, ValueError, KeyError, TypeError):
+        known, changed, added = None, 0.0, []
+    if known is None or set(names) != known:
+        gained = sorted(set(names) - known) if known is not None else []
+        if gained:
+            changed, added = time.time(), gained
+        try:
+            TOOL_NAMES.write_text(json.dumps({"names": names, "changed": changed, "added": added}))
+        except OSError:
+            pass
+    _tools_seen = (changed, added)
+    return _tools_seen
 
 
 def _when(record):

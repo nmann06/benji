@@ -6,7 +6,7 @@ data/stt-fixes.json; this module applies them. Two kinds of fix-up, both conserv
 can't rewrite an ordinary sentence:
   whole   all that was heard (after "Hey Benji,") was exactly this: "missed week" -> "missed wake"
   phrase  a phrase with a word in it that isn't English, wherever it is: "ghostwake" -> "false wake"
-Hotwords go to Whisper along with "Benji, Jarvis" (benji.stt), so it expects those words.
+Hotwords go to Whisper along with "Benji, Jarvis, eyesight, false wake, missed wake" (benji.stt), so it expects those words.
 
 The file is read again when it changes (a stat per call), so Benji needs no restart. Imports
 nothing else of Benji, as benji.extras, which applies apply() to every voice transcript.

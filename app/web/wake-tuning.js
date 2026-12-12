@@ -1,7 +1,7 @@
 // The Improve page's wake word part (benji/panel/wake_tuning.py): thresholds worked out from
 // every recording, and on each wake report the moment cut out of it to train on, with a switch
-// to leave it out.
-import { h, clear, toast, errText, confirmDialog } from "./util.js";
+// to leave it out. Nothing is worked out (or cut) again until the owner presses the button.
+import { h, clear, toast, errText, confirmDialog, timeAgo, clock } from "./util.js";
 import { get, post } from "./api.js";
 
 const NAME = { hey_benji: "Hey Benji", benji: "Benji", hey_jarvis: "Hey Jarvis" };
@@ -17,6 +17,7 @@ export function wakeTuning() {
   let timer = null;
   let alive = true;
   let applying = false;
+  let starting = false;
   const section = h("section", { class: "card wake-tuning" });
   const slots = new Map(); // report id -> the box on its card
 
@@ -58,30 +59,56 @@ export function wakeTuning() {
   function drawSection() {
     clear(section);
     section.append(h("h2", { text: "Wake word thresholds" }),
-      h("p", { class: "muted", text: "Worked out from every recording there is: your clips on the Wake word page and the moments cut out of the wake reports below, each scored again with the models installed now." }));
+      h("p", { class: "muted", text: "Worked out from every recording there is: your clips on the Wake word page and the moments cut out of the wake reports below, each scored with the models installed at the time. They're only worked out again when you press the button." }));
     if (loadError) { section.append(h("p", { class: "error-note", text: `Couldn’t load them: ${loadError}` })); return; }
     if (!state) { section.append(h("p", { class: "muted", text: "Loading…" })); return; }
     if (state.running) section.append(h("p", { class: "warn-text", text: `Working it out: ${state.step || "starting"}…` }));
     if (state.error) section.append(h("p", { class: "error-note", text: `Couldn’t work them out: ${state.error}` }));
     const res = state.result;
-    if (!res) return;
+    if (!state.running) {
+      if (state.finished && res) section.append(h("p", { class: "muted small", title: clock(state.finished), text: `Last worked out ${timeAgo(state.finished)}.` }));
+      if (state.stale) section.append(h("p", { class: "warn-text small", text: "Recordings, reports, cut switches or models have changed since then. Press “Work them out again” to cut any new reports and include the changes." }));
+      if (!res && !state.error) section.append(h("p", { class: "muted", text: "Not worked out yet: press the button to cut the wake reports and score every recording (it takes a while)." }));
+    }
+    const runBtn = h("button", { type: "button", class: "btn", text: res ? "Work them out again" : "Work them out" });
+    runBtn.disabled = starting || applying || state.running;
+    runBtn.addEventListener("click", run);
+    if (!res) { section.append(h("div", { class: "btn-row" }, runBtn)); return; }
     section.append(table(res));
     if (res.note) section.append(h("p", { class: "muted", text: res.note }));
     section.append(h("p", { class: "muted small", text: `“Wake it” counts recordings that would wake Benji: for the phrases that's good, for the rest it's a false wake. A false wake counts ${res.cost} times as much as a missed one, since Benji mostly listens while you're asleep or busy, when a false wake wakes or interrupts you; a miss only means saying it again. The two are chosen together (either one wakes Benji, and Benji never needs less than Hey Benji), and never below ${num(res.floors.hey_benji)} and ${num(res.floors.benji)}, the trainer's floors: recordings say nothing about everyday sound.` }));
     const pinned = ["hey_benji", "benji"].filter((p) => res.phrases[p].pinned);
     if (pinned.length) section.append(h("p", { class: "warn-text small", text: `A ${pinned.map((p) => `WAKE_THRESHOLD_${p.toUpperCase()}`).join(" and ")} setting overrides the file, so applying changes nothing until it's removed on the Settings page.` }));
+    const row = h("div", { class: "btn-row" });
     if (res.suggested) {
       const btn = h("button", { type: "button", class: "btn primary", text: differs(res) ? "Apply" : "Already applied" });
       btn.disabled = applying || state.running || !differs(res);
       btn.addEventListener("click", () => apply(res));
-      section.append(h("div", { class: "btn-row" }, btn));
+      row.append(btn);
     }
+    row.append(runBtn);
+    section.append(row);
+  }
+
+  async function run() {
+    starting = true;
+    drawSection();
+    try {
+      state = await post("api/wake/tuning/run", {});
+      loadError = null;
+    } catch (e) { toast(`Couldn’t start working them out: ${errText(e)}`, "error"); }
+    starting = false;
+    if (!alive) return;
+    draw();
+    clearTimeout(timer);
+    if (state && state.running) timer = setTimeout(load, POLL_MS);
   }
 
   async function apply(res) {
     const ok = await confirmDialog({
       title: "Change the wake word thresholds?",
-      body: [`Hey Benji goes to ${num(res.suggested.hey_benji)} and Benji to ${num(res.suggested.benji)}, as if you'd moved the sliders on the Wake word page. Benji picks them up within a few seconds; you can move them back there.`],
+      body: [`Hey Benji goes to ${num(res.suggested.hey_benji)} and Benji to ${num(res.suggested.benji)}, as if you'd moved the sliders on the Wake word page. Benji picks them up within a few seconds; you can move them back there.`,
+        ...(state && state.stale ? ["These were worked out before the latest changes to the recordings or models; “Work them out again” first if you want those included."] : [])],
       confirmLabel: "Apply thresholds",
     });
     if (!ok) return;
@@ -130,7 +157,7 @@ export function wakeTuning() {
     const cuts = state.cuts.filter((c) => c.report === id);
     const problem = state.problems[id];
     if (!cuts.length && !problem) {
-      if (state.running) box.append(h("p", { class: "muted small", text: "Cutting out the moment to train on…" }));
+      box.append(h("p", { class: "muted small", text: state.running ? "Cutting out the moment to train on…" : "Not cut yet: it's cut the next time you work out the wake word thresholds (the button under them)." }));
       return;
     }
     box.append(h("h4", { text: "For training" }));

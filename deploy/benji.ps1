@@ -6,7 +6,9 @@
 #     benji -c                                the window, continuing the last conversation (-r: pick one)
 #     benji --hyde / benji --here             the window on hyde / on this laptop, wherever you are
 #     benji attach                            back to a window on hyde detached with /tmux
-#     benji --update                          install or update the window here, copied from hyde
+#     benji --update                          install or update the window here, copied from hyde,
+#                                             and the laptop link (Benji can open things here)
+#     benji link                              how the laptop link is doing (its last log lines)
 #     benji what quizzes do I have next week  ask Benji something
 #     benji "what's on tomorrow?" -a          (-a: Benji also says it out loud, on hyde)
 # Quote the question if it has an apostrophe. Set up: docs/terminal.md in ~/benji on hyde.
@@ -21,6 +23,7 @@ function benji {
     $window = '-c', '--continue', '-r', '--resume', '-p', '--prompt', '--model', '--effort', '--mode', '--plain',
               '--thinking', '--log', '--colour', '--color', '--compact', '-h', '--help'
     if ($args.Count -and $args[0] -eq '--update') { Update-BenjiWindow; return }
+    if ($args.Count -eq 1 -and $args[0] -eq 'link') { Show-BenjiLink; return }
     $where = ''
     $rest = @($args)
     if ($rest.Count -and $rest[0] -in '--hyde', '--here') {
@@ -122,6 +125,42 @@ function Update-BenjiWindow {
         -r (Join-Path $BenjiWindow 'requirements.txt')
     if ($LASTEXITCODE -ne 0) { Write-Host "pip couldn't install the window's packages."; return }
     Write-Host 'Done: benji opens the window here from any folder but your home folder (benji --here: anywhere).'
+    Install-BenjiLink
+}
+
+function Install-BenjiLink {
+    # Benji's laptop link (benji_code\laptop_link.py, copied above): keeps an ssh connection to
+    # hyde open so Benji can open things here ("open it on my laptop"). A shortcut in the
+    # Startup folder starts it hidden at each login; it's (re)started now too, on the new code.
+    $pythonw = Join-Path $BenjiWindow '.venv\Scripts\pythonw.exe'
+    $script = Join-Path $BenjiWindow 'benji_code\laptop_link.py'
+    if (-not (Test-Path $pythonw) -or -not (Test-Path $script)) {
+        Write-Host "The laptop link isn't in the copied window; run  benji --update  again."
+        return
+    }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut(
+        (Join-Path ([Environment]::GetFolderPath('Startup')) 'Benji laptop link.lnk'))
+    $shortcut.TargetPath = $pythonw
+    $shortcut.Arguments = "-I `"$script`" --hyde $BenjiHyde"
+    $shortcut.WorkingDirectory = $BenjiWindow
+    $shortcut.WindowStyle = 7
+    $shortcut.Description = 'Lets Benji on hyde open things on this laptop'
+    $shortcut.Save()
+    Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*laptop_link.py*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+    Start-Process -FilePath $pythonw -ArgumentList '-I', "`"$script`"", '--hyde', $BenjiHyde -WindowStyle Hidden
+    Write-Host 'The laptop link is running, and starts at each login: Benji can open things on this laptop.'
+    Write-Host '(benji link  shows how it is doing.)'
+}
+
+function Show-BenjiLink {
+    $log = Join-Path $env:LOCALAPPDATA 'Benji\laptop-link.log'
+    $running = Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*laptop_link.py*' }
+    if ($running) { Write-Host 'The laptop link is running.' } else { Write-Host "The laptop link isn't running: benji --update  starts it." }
+    if (Test-Path $log) { Get-Content $log -Tail 15 }
 }
 
 Set-Alias -Name jarvis -Value benji

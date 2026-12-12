@@ -52,8 +52,10 @@ class Phrases(unittest.TestCase):
             self.assertIn(eyesight.request(text), ("on", "toggle"), text)
         for text in ["turn on eyesight", "start eyesight mode", "eyesight on", "enable 20 20 20"]:
             self.assertEqual(eyesight.request(text), "on", text)
-        for text in ["eyesight", "Eyesight mode.", "20 20 20", "Eye sight", "I sight", "2020 20"]:
+        for text in ["eyesight", "Eyesight mode.", "20 20 20", "Eye sight", "I sight", "2020 20",
+                     "Benji, I say it.", "I say it"]:  # Whisper's "I say it" (2026-12-11)
             self.assertEqual(eyesight.request(text), "toggle", text)
+        self.assertEqual(eyesight.request("turn on I say it"), "on")
 
     def test_off(self):
         for text in ["eyesight off", "stop eyesight", "turn off eyesight", "Turn off eyesight mode.",
@@ -71,7 +73,8 @@ class Phrases(unittest.TestCase):
                      "tell me about the 20 20 20 rule", "set an alarm for 20 minutes", "stop",
                      "turn off the lights", "eyesight is important", "set a timer for 20 20",
                      "do not disturb", "can you explain eyesight mode", "I sight a bird",
-                     "20 minutes", "what's twenty twenty vision"]:
+                     "20 minutes", "what's twenty twenty vision", "I say it's fine",
+                     "what do I say it to"]:
             self.assertIsNone(eyesight.request(text), text)
 
 

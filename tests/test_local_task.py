@@ -7,8 +7,10 @@ Usage: python -m unittest tests.test_local_task (opens nothing: terminals and tm
 import asyncio
 import json
 import shlex
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -20,6 +22,14 @@ YES = ["Yes.", "Yeah", "Yep!", "Sure.", "Yes please.", "Hey Benji, yes.", "Do it
        "Yeah, go for it.", "Okay.", "Yes, sir.", "Local task.", "Sounds good", "Yes, thanks Benji."]
 NOT_YES = ["No.", "Nope", "No thanks", "Not now.", "Yeah, no.", "Yes, but not now.", "Wait.",
            "What's the weather?", "Never mind", "Actually, what time is it?", ""]
+
+
+def setUpModule():
+    # Never the real window's tmux (tests that want it fake _open_detached): a test once killed
+    # the live tmux server.
+    patcher = mock.patch.object(local_task, "_detach_module", return_value=None)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class Answers(unittest.TestCase):
@@ -187,7 +197,7 @@ class Start(unittest.TestCase):
         self.assertEqual(started["where"], "tmux")
         self.assertTrue(started["tmux"].startswith("local-cover-letter-"))
         self.assertEqual(tmux.call_args.args[1], started["tmux"])
-        self.assertIn("tmux attach -t " + started["tmux"], local_task.described(started))
+        self.assertIn("tmux attach-session -t =" + started["tmux"], local_task.described(started))
         self.assertEqual(self.entries()[0]["where"], "tmux")
 
     def test_window_failing_falls_back_to_tmux(self):
@@ -477,10 +487,17 @@ class Finished(unittest.TestCase):
                 mock.patch.object(local_task, "_open", return_value={"where": "window"}) as opened:
             said = local_tasks.reopen_local_task("pcb")
         self.assertEqual(said, 'Reopened "PCB lab report" in a window on hyde.')
-        argv = opened.call_args.args[0]
-        script = Path(argv[1]).read_text()
-        self.assertIn("-r aaaa-1", script)
-        self.assertNotIn("--unattended", script)
+        args, name, session_id = opened.call_args.args
+        self.assertEqual((args, name, session_id), (["-r", "aaaa-1"], "PCB lab report", "aaaa-1"))
+        self.assertEqual(opened.call_args.kwargs["script"], "aaaa-1-reopen")
+
+    def test_reopen_with_a_message(self):
+        with mock.patch.object(local_task, "_open", return_value={"where": "window"}) as opened:
+            local_task.reopen(local_task.find("pcb"), prompt="commit and push")
+        args = opened.call_args.args[0]
+        self.assertEqual(args[:3], ["-r", "aaaa-1", "--prompt=commit and push"])
+        self.assertIn("--unattended", args)
+        self.assertIn("--close-when-done", args)
 
     def test_reopen_open_one(self):
         with mock.patch.object(local_task, "is_running", return_value=True), \
@@ -488,6 +505,174 @@ class Finished(unittest.TestCase):
             self.assertIn("still open", local_tasks.reopen_local_task("pcb"))
         opened.assert_not_called()
 
+    def test_stop(self):
+        token = asker.set("voice")
+        self.addCleanup(asker.reset, token)
+        with mock.patch.object(local_task, "_task_pids", return_value={111, 222}) as pids, \
+                mock.patch.object(local_task.os, "kill") as kill:
+            said = local_tasks.stop_local_task("pcb")
+        pids.assert_called_once_with("aaaa-1")
+        self.assertEqual(said, 'Stopped "PCB lab report" and closed its window.')
+        self.assertEqual({c.args[0] for c in kill.call_args_list}, {111, 222})
+        with mock.patch.object(local_task, "_task_pids", return_value=set()):
+            self.assertIn("isn't running", local_tasks.stop_local_task("pcb"))
+        self.assertIn("No local task matches", local_tasks.stop_local_task("chem essay"))
+
+    def test_stop_only_for_the_owner(self):
+        token = asker.set("claude")
+        self.addCleanup(asker.reset, token)
+        with mock.patch.object(local_task, "stop") as stop:
+            self.assertIn("Only the owner", local_tasks.stop_local_task("pcb"))
+        stop.assert_not_called()
+
+    def test_task_pids_finds_the_tree_not_mentions(self):
+        """The window (--session-id) and its children; not a shell that just mentions the id."""
+        sid = "cccc-3f9e8d7c"
+        window = subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time; "
+                                   "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+                                   "time.sleep(30)", f"--session-id={sid}"])
+        grep = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", sid])
+        self.addCleanup(window.kill)
+        self.addCleanup(grep.kill)
+        for _ in range(50):  # the child has started
+            pids = local_task._task_pids(sid)
+            if len(pids) == 2:
+                break
+            time.sleep(0.05)
+        self.assertIn(window.pid, pids)
+        self.assertEqual(len(pids), 2)
+        self.assertNotIn(grep.pid, pids)
+        self.assertTrue(local_task.stop({"session_id": sid, "name": "test"}))
+        window.wait(5)
+        for _ in range(50):
+            if not local_task._task_pids(sid):
+                break
+            time.sleep(0.05)
+        self.assertEqual(local_task._task_pids(sid), set())
+
     def test_is_running_sees_this_process(self):
         self.assertTrue(local_task.is_running("pytest"))
         self.assertFalse(local_task.is_running("no-such-session-0f9e8d7c"))
+
+
+class InTheWindowsTmux(unittest.TestCase):
+    """start() when the window's tmux is there: the task in a benji tmux session, the terminal
+    on hyde's screen showing it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        data = Path(self.dir.name)
+        for name, value in (("LOG_FILE", data / "local-tasks.jsonl"),
+                            ("INSTRUCTIONS_FILE", data / "local-task-instructions.md"),
+                            ("SCRIPTS", data / "local-tasks")):
+            p = mock.patch.object(local_task, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_shown_in_a_terminal(self):
+        with mock.patch.object(local_task, "_open_detached", return_value="benji-3") as detached, \
+                mock.patch.object(local_task, "graphical_env", return_value={"DISPLAY": ":0"}), \
+                mock.patch.object(local_task, "_open_window", return_value=True) as window:
+            started = local_task.start("do my 353 prelab", "353 prelab", source="voice")
+        args, env = detached.call_args.args
+        self.assertEqual(args[0], "--prompt=do my 353 prelab")
+        self.assertIn(f"--session-id={started['session_id']}", args)
+        self.assertIn("--unattended", args)
+        self.assertEqual(env["BENJI_LOCAL_TASK"], "353 prelab")
+        command, title, shown = window.call_args.args
+        self.assertEqual(command, ["tmux", "-L", "benji", "attach-session", "-t", "=benji-3"])
+        self.assertEqual(shown["DISPLAY"], ":0")
+        self.assertEqual((started["where"], started["tmux"], started["socket"]), ("window", "benji-3", "benji"))
+
+    def test_no_screen(self):
+        with mock.patch.object(local_task, "_open_detached", return_value="benji-4"), \
+                mock.patch.object(local_task, "graphical_env", return_value=None), \
+                mock.patch.object(local_task, "_open_window") as window:
+            started = local_task.start("write my cover letter")
+        window.assert_not_called()
+        self.assertEqual(started["where"], "tmux")
+        self.assertIn("`tmux -L benji attach-session -t =benji-4`", local_task.described(started))
+
+
+class Messages(unittest.TestCase):
+    """What the owner says for a task: into its window's inbox, typed into an older window, or
+    the conversation reopened with it."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        data = Path(self.dir.name)
+        self.log = data / "local-tasks.jsonl"
+        self.inbox = data / "inbox"
+        for name, value in (("LOG_FILE", self.log), ("SCRIPTS", data / "local-tasks"),
+                            ("INBOX", self.inbox)):
+            p = mock.patch.object(local_task, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.log.write_text(json.dumps({"time": "2026-12-09T14:50:54-05:00", "source": "voice",
+                                        "name": "Wake word thresholds", "prompt": "wake word thresholds",
+                                        "session_id": "cccc-3", "folder": str(data)}) + "\n")
+        token = asker.set("voice")
+        self.addCleanup(asker.reset, token)
+
+    def window(self, **state):
+        return mock.patch.object(local_task, "window", return_value={"pid": 4242, "session": "cccc-3", **state})
+
+    def test_into_the_inbox(self):
+        with self.window(inbox=True, busy=True):
+            said = local_tasks.message_local_task("wake word", "commit and push")
+        self.assertIn("its window has it", said)
+        [file] = list((self.inbox / "4242").glob("*.json"))
+        message = json.loads(file.read_text())
+        self.assertEqual(message["from"], "voice")
+        self.assertTrue(message["text"].endswith(": commit and push"))
+        self.assertIn("by voice", message["text"])
+        self.assertEqual(list((self.inbox / "4242").glob(".*")), [])  # no half-written file left
+
+    def test_typed_into_an_older_idle_window(self):
+        with self.window(detached_tmux="benji-9", tmux_socket="benji", busy=False), \
+                mock.patch.object(local_task.shutil, "which", return_value="/usr/bin/tmux"), \
+                mock.patch.object(local_task.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0)) as run, \
+                mock.patch.object(local_task.time, "sleep"):
+            said = local_tasks.message_local_task("", "commit and push")
+        self.assertIn("typed into its window", said)
+        typed, enter = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(typed[:6], ["tmux", "-L", "benji", "send-keys", "-t", "=benji-9:"])
+        self.assertEqual(typed[6], "-l")
+        self.assertTrue(typed[7].endswith("commit and push"))
+        self.assertEqual(enter[-1], "Enter")
+
+    def test_an_older_busy_window_waits(self):
+        with self.window(detached_tmux="benji-9", busy=True), \
+                mock.patch.object(local_task.subprocess, "run") as run:
+            said = local_tasks.message_local_task("", "commit and push")
+        run.assert_not_called()
+        self.assertIn("can't take messages", said)
+
+    def test_a_finished_task_is_reopened_with_it(self):
+        with mock.patch.object(local_task, "window", return_value=None), \
+                mock.patch.object(local_task, "is_running", return_value=False), \
+                mock.patch.object(local_task, "_open", return_value={"where": "window", "tmux": "benji-5"}) as opened:
+            said = local_tasks.message_local_task("wake", "commit and push")
+        self.assertIn("reopened in a window on hyde with the message", said)
+        args = opened.call_args.args[0]
+        self.assertEqual(args[:2], ["-r", "cccc-3"])
+        self.assertTrue(args[2].startswith("--prompt=The owner said this to Benji by voice"))
+        self.assertIn("--unattended", args)
+
+    def test_only_the_owner(self):
+        token = asker.set("claude")
+        self.addCleanup(asker.reset, token)
+        with mock.patch.object(local_task, "message") as message:
+            self.assertIn("Only the owner", local_tasks.message_local_task("", "rm -rf ~"))
+        message.assert_not_called()
+        self.assertIn("No local task matches", self.as_owner(lambda: local_tasks.message_local_task("chem", "hi")))
+
+    def as_owner(self, fn):
+        token = asker.set("discord")
+        try:
+            return fn()
+        finally:
+            asker.reset(token)

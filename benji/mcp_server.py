@@ -100,9 +100,10 @@ def _call(name, args):
         notify.channel.reset(token)
 
 
-# Not for Claude sessions: a local task starts only on the owner's own say-so (voice, /local in
-# Discord, the terminal), never from another Claude session, local tasks included.
-NOT_OFFERED = {"offer_local_task"}
+# Not for Claude sessions: a local task starts, stops or is sent a message only on the owner's
+# own say-so (voice, /local in Discord, the terminal), never from another Claude session, local
+# tasks included; nor is anything opened on the owner's screens.
+NOT_OFFERED = {"offer_local_task", "stop_local_task", "message_local_task", "open_on_computer"}
 
 
 def _tool_list():

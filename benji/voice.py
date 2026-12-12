@@ -311,10 +311,11 @@ def report_requests(text):
 _REPORTS_MAYBE = {
     "false_wake": r"(?:false|falls|fall s|fall|fals|fells|fels|fault|faults|ghost|frost|foss|"
                   r"force|phil s) ?(?:wake|wakes|week|weeks|weak|wick|wig|walk|woke|work|wait|way|wage|"
-                  r"quake|lake|make|rake|bake)",
+                  r"quake|lake|make|rake|bake|break|brake|breaks|weg)",  # "False break" 2026-12-11
     # "Missed week", "Miss Wick" (2026-12-02, twice in a row)
+    # "Miss Wink" (2026-12-12)
     "missed_wake": r"(?:missed|mist|miss|missus|mr|mister|myst) ?(?:week|weeks|weak|weight|wick|wig|walk|"
-                   r"woke|work|wait|wade|wage|quake|lake|wakes)",
+                   r"woke|work|wait|wade|wage|quake|lake|wakes|wink|winks|wing|weg|break|brake)",
 }
 # "I said Miss Wick": said again after Benji didn't follow.
 _REPORT_MAYBE_RES = {kind: re.compile(_CANCEL_FILLER + r"(?:i said )?" + _REPORT_START + rf"(?:{phrases})" + _CANCEL_END)
@@ -359,6 +360,7 @@ class _Sentences:
 
     def __init__(self):
         self._queue, self._buffer, self.spoken = queue.Queue(), "", []
+        self._said = set()  # the sentences said so far, as _put compares them
         self.done = threading.Event()  # set once Claude has finished and spoken is complete
         self._held = False  # said "One moment." already this reply
         self.tools = []  # names of the tools Claude called
@@ -389,6 +391,13 @@ class _Sentences:
 
     def _put(self, sentence):
         sentence = sentence.strip()
+        # Haiku sometimes says its answer before a tool call and again after it ("The Mac's
+        # screen is open on your laptop, sir." twice): a sentence already said is said once.
+        same = " ".join(re.sub(r"[^\w]+", " ", sentence.lower()).split())
+        if same and same in self._said:
+            log.info("not saying %r again", sentence)
+            return
+        self._said.add(same)
         # A follow-up that wasn't meant for Benji comes back as IGNORE: never say it.
         if sentence and sentence.rstrip(".").upper() != llm.IGNORE:
             self.spoken.append(sentence)

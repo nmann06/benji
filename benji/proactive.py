@@ -28,7 +28,7 @@
   syllabus read for its due dates, which go on the todo list and calendar;
 - the habit tracker's new week (benji/tools/tracker.py): once Sunday has begun, its block
   goes in at the top of the sheet, also if the laptop was off at midnight;
-- power alerts: the laptop went on battery, is running low, or was plugged back in;
+- power alerts: hyde went on battery, is running low, or was plugged back in;
 - the sunset: SUNSET_ALERT_MINUTES before it, posted and said aloud (not under do not disturb);
 - any checks the gitignored private/ adds (benji/extras.py).
 
@@ -521,16 +521,16 @@ def check_power(state, now):
     was = state.get("power")
     if plugged:
         if was == "battery":
-            notify.post(f"🔌 The laptop is plugged in again (battery {percent}%).")
+            notify.post(f"🔌 Hyde is plugged in again (battery {percent}%).")
         state["power"], state["battery_warned"] = "ac", []
         return
     if was != "battery":
-        notify.post(f"🔋 The laptop is on battery ({percent}%). Benji keeps running, but plug it in "
+        notify.post(f"🔋 Hyde is on battery ({percent}%). Benji keeps running, but plug it in "
                     "before it runs out.")
     warned = set(state.get("battery_warned", []))
     due = [w for w in BATTERY_WARN_AT if percent is not None and percent <= w and w not in warned]
     if due and was == "battery":
-        notify.post(f"🪫 Battery is at {percent}%. Benji stops when it runs out.")
+        notify.post(f"🪫 Hyde's battery is at {percent}%. Benji stops when it runs out.")
     state["power"], state["battery_warned"] = "battery", sorted(warned | set(due))
 
 

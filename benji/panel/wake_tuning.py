@@ -14,8 +14,10 @@ data/wake-cuts/index.json has what Whisper heard in each report, why a report co
 and the owner's toggles, so a cut made again keeps them.
 
 The Improve page's suggested thresholds come from every cut in use plus the Wake word page's
-clips, all scored again with the models installed now (Tuning, in a thread, cached until the
-clips, cuts or models change).
+clips, all scored again with the models installed now (Tuning, in a thread). That run, cutting
+new reports included, happens only when the owner presses the page's button for it; the latest
+result is kept in data/wake-cuts/tuning.json, so it outlives a panel restart, and the page says
+when the clips, cuts, reports or models have changed since.
 
 Doesn't import benji.config or benji.wakeword (the panel must work while .env is broken).
 """
@@ -90,6 +92,10 @@ def cuts_dir():
 
 def _index_path():
     return cuts_dir() / "index.json"
+
+
+def _result_path():
+    return cuts_dir() / "tuning.json"
 
 
 def _read_index():
@@ -520,9 +526,10 @@ def result(scored, limits, suggested, note):
 
 
 class Tuning:
-    """The cutting and scoring, one run at a time in a thread, and its latest result."""
+    """The cutting and scoring, one run at a time in a thread when the owner asks for it, and
+    its latest result (kept on disk)."""
 
-    RETRY_SECONDS = 300  # after a failure, try again this long after (or when anything changes)
+    KEPT = ("source", "id", "label", "role", "scores")  # what's saved of each scored sample
 
     def __init__(self):
         self.running = False
@@ -535,19 +542,52 @@ class Tuning:
         self._signature = None
         self._cache = {}  # (model stamps, file stamp) -> scores
         self._lock = threading.Lock()
+        self._load()
+
+    def _load(self):
+        """The latest result a run saved, if any."""
+        try:
+            saved = json.loads(_result_path().read_text())
+            items, suggested = saved["items"], saved["suggested"]
+            if not isinstance(items, (list, type(None))) or not isinstance(suggested, list):
+                raise ValueError("not a saved result")
+            self._items = None if items is None else [{k: i[k] for k in self.KEPT} for i in items]
+            self._suggested = (suggested[0], suggested[1])
+            self.scores = dict(saved.get("scores") or {})
+            self._signature = saved.get("signature")
+            self.finished = saved.get("finished")
+            self.error = saved.get("error")
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            log.warning("%s isn't usable (%s): the thresholds need working out again",
+                        _result_path(), e)
+
+    def _save(self):
+        try:
+            with _lock:
+                _write_json(_result_path(), {
+                    "items": [{k: i[k] for k in self.KEPT} for i in self._items or []]
+                    if self._items is not None else None,
+                    "suggested": list(self._suggested), "scores": self.scores,
+                    "signature": self._signature, "finished": self.finished,
+                    "error": self.error})
+        except (OSError, TypeError, ValueError):
+            log.exception("couldn't save the wake tuning result")
 
     def refresh(self):
-        """Start a run if anything changed since the last one; True if one is running."""
+        """Start a run (unless one is already going), as the owner asked; True either way."""
         sig = signature()
         with self._lock:
             if self.running:
                 return True
-            retry = self.error and time.time() - self.finished >= self.RETRY_SECONDS
-            if sig == self._signature and not retry:
-                return False
             self.running, self.step, self.error = True, "Starting", None
         threading.Thread(target=self._run, args=(sig,), name="wake-tuning", daemon=True).start()
         return True
+
+    def stale(self):
+        """Whether the clips, cuts, reports or models have changed since the latest run."""
+        return self.finished is not None and signature() != self._signature
 
     def _progress(self, text):
         self.step = text
@@ -579,6 +619,8 @@ class Tuning:
             self.error = str(e) or type(e).__name__
         finally:
             self._signature, self.finished = sig, time.time()
+            if self._items is not None or self.error:
+                self._save()
             self.running, self.step = False, None
             scorer = None
             memtrim.trim()  # the wake word models just used, and any Whisper sync loaded
@@ -600,8 +642,8 @@ class Tuning:
         for cut in found:
             cut["scores"] = self.scores.get(cut["id"])
         return {"running": self.running, "step": self.step, "error": self.error,
-                "finished": self.finished, "result": self.result(), "cuts": found,
-                "problems": problems()}
+                "finished": self.finished, "stale": not self.running and self.stale(),
+                "result": self.result(), "cuts": found, "problems": problems()}
 
     def apply(self):
         """Write the suggested thresholds to thresholds.json, as the Wake word page's slider
@@ -609,9 +651,6 @@ class Tuning:
         suggested = self._suggested[0]
         if self.running or not suggested:
             raise wake.Problem(409, "There are no suggested thresholds to apply yet.")
-        if signature() != self._signature:
-            raise wake.Problem(409, "The recordings or models have changed since these were "
-                                    "worked out: wait a moment for them to be worked out again.")
         limits = None
         for phrase in ("hey_benji", "benji"):
             limits = wake.set_threshold(phrase, suggested[phrase])

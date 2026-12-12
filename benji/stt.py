@@ -57,7 +57,7 @@ def transcribe(audio):
     # vad_filter skips non-speech audio first; otherwise Whisper invents words like "You" on silence.
     segments, _ = get_model().transcribe(audio, language="en", beam_size=1,
                                          vad_filter=True, condition_on_previous_text=False,
-                                         hotwords=stt_fixes.hotwords("Benji, Jarvis"))
+                                         hotwords=stt_fixes.hotwords("Benji, Jarvis, eyesight, false wake, missed wake"))
     return " ".join(s.text.strip() for s in segments).strip()
 
 

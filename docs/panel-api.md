@@ -234,11 +234,11 @@ the Benji phrases' thresholds, and retraining. Phrases: `hey_benji`, `benji`, an
 Thresholds and training data from wake reports (`benji/panel/wake_tuning.py`, shown on the
 Improve page):
 
-- `GET /api/wake/tuning`: starts working them out in the background if any clip, cut, toggle,
-  wake report or model changed since last time, and answers at once:
+- `GET /api/wake/tuning`: the latest result, without working anything out (that's only done
+  when the owner presses the Improve page's button, `POST /api/wake/tuning/run`):
 
 ```json
-{"running": false, "step": null, "error": null, "finished": 1796300000.0,
+{"running": false, "step": null, "error": null, "finished": 1796300000.0, "stale": false,
  "result": {"cost": 3.0, "floors": {"hey_benji": 0.5, "benji": 0.6},
             "suggested": {"hey_benji": 0.96, "benji": 0.96}, "note": null,
             "phrases": {"hey_benji": {"clips": 43, "cuts": 3, "woke_now": 32, "woke_suggested": 30,
@@ -264,11 +264,16 @@ Improve page):
   recordings that would wake Benji at the thresholds in effect now and at `suggested`. `result`
   is null until the first run ends; `suggested` is null (with `note`) without enough recordings.
   A cut whose `flag` is set (Whisper heard a wake word in a false wake) starts with `use` false.
+  The latest result is kept in `data/wake-cuts/tuning.json`, so a panel restart doesn't lose it;
+  `stale` is true when a clip, cut, toggle, wake report or model has changed since it.
+- `POST /api/wake/tuning/run`: starts a run in the background (cutting any new wake reports,
+  then scoring everything) unless one is going, and answers at once as `GET` does.
 - `POST /api/wake/tuning/apply`: writes `suggested` to `thresholds.json` as
-  `/api/wake/threshold` does; returns `{"thresholds": {...}}`. 409 while it's working or if
-  anything changed since.
+  `/api/wake/threshold` does; returns `{"thresholds": {...}}`. 409 while it's working or before
+  there's a suggestion; a `stale` one can still be applied.
 - `GET /api/wake/cuts/<id>/audio`: the cut's WAV. `POST /api/wake/cuts/<id>` `{"use": false}`:
-  leaves it out of the thresholds and training (or back in); returns `{"cut": {...}}`.
+  leaves it out of the thresholds and training (or back in), from the next run; returns
+  `{"cut": {...}}`.
 
 The voice hooks' wake fields name the phrase: `level` messages carry `wake_phrase` (the phrase
 nearest firing), a report's context has `peak_wake_phrase` and `thresholds`, and each of its

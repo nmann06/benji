@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -34,6 +35,7 @@ TOKEN_FILE = config.ROOT / "data" / "onedrive-token.json"
 MAX_TEXT = 20000  # characters of one file passed to Claude
 
 _lock = threading.Lock()
+_search_lock = threading.Lock()
 
 
 def _login_url(path):
@@ -161,20 +163,188 @@ def onedrive_list(path):
     return [_entry(i) for i in items] or "That folder is empty."
 
 
-@tool("Search the owner's OneDrive for files and folders by name or content.",
+# Searching the synced folder: loose, since queries come from speech ("353LAP6" for "353 lab 6") and
+# from how the owner thinks of a file ("my 353 lab 6" for PCB_24xw19_FinalReport.docx, whose title
+# is "ELEC 353 Lab 6: PCB Amplifier - Final Report").
+
+# Words that say what to do with a file, not which one.
+_FILLER = {"a", "an", "the", "my", "me", "of", "for", "on", "in", "to", "and", "open", "pull",
+           "up", "show", "bring", "find", "please", "file", "files", "benji", "laptop",
+           "computer", "hyde"}
+# What a kind of file is called, so "my lab 5 simulation" finds Lab5_Feedback.asc.
+_KIND_WORDS = {
+    ".asc": "ltspice spice simulation sim schematic circuit",
+    ".raw": "ltspice spice simulation sim waveform results",
+    ".plt": "ltspice plot",
+    ".docx": "word document doc", ".doc": "word document doc",
+    ".pdf": "pdf document",
+    ".pptx": "powerpoint slides presentation", ".ppt": "powerpoint slides presentation",
+    ".xlsx": "excel spreadsheet sheet", ".xls": "excel spreadsheet sheet",
+    ".csv": "spreadsheet data",
+    ".ipynb": "jupyter notebook python",
+    ".m": "matlab script", ".mlx": "matlab live script",
+    ".md": "notes markdown", ".txt": "notes text",
+    ".png": "picture image photo", ".jpg": "picture image photo", ".jpeg": "picture image photo",
+    ".heic": "picture image photo",
+}
+# Files the owner opens to read or work in, ahead of folders and of what programs leave behind
+# (LTspice's .raw/.log/.plt next to the .asc).
+_DOCUMENTS = {".docx", ".doc", ".pdf", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".ipynb", ".m",
+              ".mlx", ".md", ".txt", ".asc", ".tex", ".png", ".jpg", ".jpeg", ".heic"}
+TITLES_FILE = config.ROOT / "data" / "onedrive-titles.json"  # path -> [mtime, title], kept
+_titles = None
+_titles_changed = False
+
+
+def _tokens(text):
+    """Lowercase words and numbers, split apart where they're run together: "Lab5_Feedback" and
+    "353LAP6" give lab 5 feedback and 353 lap 6, "FinalReport" final report."""
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    return re.findall(r"[a-z]+|\d+", text.lower())
+
+
+def _title(path):
+    """A document's own title (its first line), or "". Word, PDF, Markdown and text files. Read
+    once per version of the file and kept in TITLES_FILE (save_titles)."""
+    global _titles, _titles_changed
+    suffix = path.suffix.lower()
+    if suffix not in (".docx", ".pdf", ".md", ".txt"):
+        return ""
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return ""
+    if _titles is None:
+        try:
+            _titles = json.loads(TITLES_FILE.read_text())
+        except (OSError, ValueError):
+            _titles = {}
+    known = _titles.get(str(path))
+    if known and known[0] == mtime:
+        return known[1]
+    text = ""
+    try:
+        if suffix == ".docx":
+            import docx
+            document = docx.Document(str(path))
+            text = next((p.text for p in document.paragraphs if p.text.strip()), "")
+            text = text or (document.core_properties.title or "")
+        elif suffix == ".pdf":  # poppler's pdftotext: several times faster than pypdf
+            text = subprocess.run(["pdftotext", "-q", "-l", "1", str(path), "-"], capture_output=True,
+                                  text=True, errors="replace", timeout=10).stdout
+        else:
+            with open(path, errors="replace") as f:
+                text = f.read(2000)
+    except Exception:  # an unreadable or locked file is still found by its name
+        text = ""
+    title = next((line.strip() for line in text.splitlines() if line.strip()), "")[:200]
+    _titles[str(path)] = [mtime, title]
+    _titles_changed = True
+    return title
+
+
+def _save_titles():
+    global _titles_changed
+    if not _titles_changed:
+        return
+    try:
+        TITLES_FILE.parent.mkdir(exist_ok=True)
+        tmp = TITLES_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_titles))
+        os.replace(tmp, TITLES_FILE)
+        _titles_changed = False
+    except OSError:
+        pass
+
+
+def _close(word, token):
+    """How well one query word matches one word of a file: 1 the same, 0.8 one starts the other
+    ("sim", "simulation"), 0.7 one letter off ("lap" heard for "lab"), else 0. Numbers only match
+    exactly: lab 6 is not lab 16."""
+    if word == token:
+        return 1.0
+    if word.isdigit() or token.isdigit() or len(word) < 3 or len(token) < 3:
+        return 0.0
+    if token.startswith(word) or word.startswith(token):
+        return 0.8
+    if word[0] == token[0] and abs(len(word) - len(token)) <= 1 and _one_edit(word, token):
+        return 0.7
+    return 0.0
+
+
+def _one_edit(a, b):
+    """Whether a and b differ by one letter changed, added or removed."""
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long = sorted((a, b), key=len)
+    return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+
+
+def _match(words, tokens):
+    """Per query word, its best match among tokens."""
+    return [max((_close(w, t) for t in tokens), default=0.0) for w in words]
+
+
+def _local_search(root, query):
+    words = [w for w in _tokens(query) if w not in _FILLER] or _tokens(query)
+    if not words:
+        return f"Nothing in OneDrive matches {query!r}."
+    found = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in [*dirs, *sorted(files)]:
+            if name.startswith("."):
+                continue
+            path = Path(folder) / name
+            suffix = "" if path.is_dir() else path.suffix.lower()
+            title = _title(path) if suffix else ""
+            own = _tokens(name) + _tokens(title) + _KIND_WORDS.get(suffix, "").split()
+            scores = _match(words, own + _tokens(str(path.relative_to(root).parent)))
+            if not any(scores):
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            kind = 0 if suffix in _DOCUMENTS else 1 if not suffix else 2
+            # A PDF made from a Word file next to it: the Word file is the one to work in.
+            copy = suffix == ".pdf" and path.with_suffix(".docx").exists()
+            found.append({"path": path, "title": title, "every": all(s >= 0.7 for s in scores),
+                          "score": sum(scores), "named": all(s >= 0.7 for s in _match(words, own)),
+                          "kind": kind, "copy": copy, "mtime": mtime})
+    _save_titles()
+    # Best match first; then the file whose own name or title says it all (not just its folder);
+    # then documents, folders, the rest; a Word file before its PDF copy; then the newest (the
+    # final report over older drafts).
+    found.sort(key=lambda f: (not f["every"], -f["score"], not f["named"], f["kind"], f["copy"],
+                              -f["mtime"]))
+
+    def entry(f):
+        e = _local_entry(f["path"], root)
+        if f["title"]:
+            e["title"] = f["title"]
+        return e
+
+    exact = [entry(f) for f in found if f["every"]][:25]
+    if exact:
+        return exact
+    closest = [entry(f) for f in found if f["score"] >= len(words) / 2][:10]
+    if not closest:
+        return f"Nothing in OneDrive matches {query!r}."
+    return {"note": f"Nothing matches every word of {query!r}; these come closest (words may have "
+                    "been misheard)", "closest": closest}
+
+
+@tool("Search the owner's OneDrive for files and folders. Matches loosely: words of the name, "
+      "its folders, a document's title (\"353 lab 6\" finds a report titled \"ELEC 353 Lab 6...\"), "
+      "the kind of file (\"simulation\" or \"ltspice\" for LTspice .asc files, \"slides\", "
+      "\"spreadsheet\", \"notebook\"), and misheard words (\"353LAP6\"). Pass the owner's words "
+      "as they were; best and newest first.",
       query={"type": "string"})
 def onedrive_search(query):
-    if (root := _local()) is not None:  # by name: every word of the query in the file's path
-        words = [re.compile(r"(?<![a-z0-9])" + re.escape(w)) for w in query.lower().split()]
-        found = []
-        for folder, dirs, files in os.walk(root):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-            for name in [*dirs, *sorted(files)]:
-                path = Path(folder) / name
-                if not name.startswith(".") and all(w.search(str(path.relative_to(root)).lower()) for w in words):
-                    found.append(path)
-        found.sort(key=lambda p: not all(w.search(p.name.lower()) for w in words))  # the name itself first
-        return [_local_entry(p, root) for p in found[:25]] or f"Nothing in OneDrive matches {query!r}."
+    if (root := _local()) is not None:
+        with _search_lock:  # one at a time: they share the titles kept on disk
+            return _local_search(root, query)
     found = _graph("GET", f"/me/drive/root/search(q='{quote(query.replace(chr(39), chr(39) * 2))}')",
                    params={"$top": 25})["value"]
     out = []
