@@ -6,6 +6,7 @@ path; Claude, Vosk and Whisper are faked)
 
 import ast
 import json
+import os
 import socket
 import stat
 import tempfile
@@ -600,6 +601,69 @@ class SpokenReports(Hooks):
             out, save = self.answer("False week.", "Yes.", gap=voice.CONFIRM_SECONDS + 1)
         save.assert_not_called()
         yes.assert_not_called()
+
+class WakeAudio(Hooks):
+    """Each wake's clip on disk, and the oldest going over the limit."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = Path(self.tmp.name) / "wake-audio"
+        for name, value in (("WAKE_AUDIO", self.dir), ("WAKE_AUDIO_AFTER", 0.05)):
+            patcher = mock.patch.object(events, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def wait_for(self, pattern, n=1):
+        for _ in range(100):
+            if len(list(self.dir.glob(pattern))) >= n:
+                return sorted(self.dir.glob(pattern))
+            time.sleep(0.02)
+        self.fail(f"no {pattern} saved")
+
+    def test_saves_clip_and_metadata(self):
+        for level in range(1, 4):
+            events.mic_block(tone(level))
+        events.wake_fired(0.97, "hey_benji", 0.5)
+        events.heard("Oh my god")
+        events.wake_ignored("during an alert")
+        meta = json.loads(self.wait_for("*.json")[0].read_text())
+        self.assertEqual(meta["heard"], "Oh my god")
+        self.assertEqual(meta["ignored"], "during an alert")
+        self.assertEqual(meta["phrase"], "hey_benji")
+        self.assertEqual(meta["score"], 0.97)
+        wav = self.wait_for("*.wav")[0]
+        self.assertTrue(wav.name.endswith("-hey_benji.wav"))
+        self.assertEqual(stat.S_IMODE(wav.stat().st_mode), 0o600)
+        import wave
+        with wave.open(str(wav)) as w:
+            self.assertEqual(w.getframerate(), events.SAMPLE_RATE)
+            self.assertEqual(w.getnframes(), 3 * events.BLOCK)
+
+    def test_heard_only_goes_with_a_recent_wake(self):
+        events.heard("no wake yet")  # nothing to attach to: no error
+        events.wake_fired(0.9, "hey_benji", 0.5)
+        events._wakes[-1]["t"] -= events.HEARD_WITHIN + 1
+        events.heard("much later")
+        self.assertNotIn("heard", events._wakes[-1])
+
+    def test_prune_drops_oldest_pairs(self):
+        self.dir.mkdir()
+        for i, stem in enumerate(("a", "b", "c")):
+            for suffix, size in ((".wav", 1000), (".json", 10)):
+                path = self.dir / f"{stem}{suffix}"
+                path.write_bytes(b"x" * size)
+                os.utime(path, (1000 + i, 1000 + i))
+        events.prune_wake_audio(limit=2100)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         ["b.json", "b.wav", "c.json", "c.wav"])
+
+    def test_not_saved_when_hooks_stopped(self):
+        events.mic_block(tone())
+        events.wake_fired(0.9, "hey_benji", 0.5)
+        events.stop()
+        time.sleep(0.2)
+        self.assertFalse(self.dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

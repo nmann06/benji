@@ -822,6 +822,7 @@ def _answer(mic, brain, utterance, follow_up, turn):
     global _last_reply, _unfinished, _awaiting_please, _texting, _confirming
     text, started, finished = utterance.transcribe()  # usually done during the pause already
     turn.transcribed(text, started, finished)
+    events.heard(text)
     if not text:
         log.info("heard nothing intelligible (%.1fs of audio)", utterance.seconds)
         turn.outcome = "nothing heard"

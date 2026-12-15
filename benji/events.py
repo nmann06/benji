@@ -3,7 +3,8 @@ published from inside the Benji process.
 
 The voice loop calls the small functions below as things happen: voice state, every mic block
 (kept for 30 s in memory, overwritten continuously), wake word scores, what stop detection
-decided. A Unix socket (SOCKET, owner only) serves them to the panel, a separate process. One
+decided. Each wake word that fires is also saved to disk with the audio around it (WAKE_AUDIO).
+A Unix socket (SOCKET, owner only) serves them to the panel, a separate process. One
 JSON request line per connection:
 
     {"cmd": "subscribe"}              a status line, then state, level and muted lines as they come
@@ -27,7 +28,9 @@ import os
 import socket
 import threading
 import time
+import wave
 from collections import deque
+from datetime import datetime
 from functools import wraps
 from pathlib import Path
 
@@ -40,6 +43,16 @@ SAMPLE_RATE = 16000  # audio.SAMPLE_RATE and BLOCK; audio imports this module
 BLOCK = 1280
 BUFFER_SECONDS = 30
 BUFFER_BLOCKS = BUFFER_SECONDS * SAMPLE_RATE // BLOCK
+
+# Every wake word that fires is kept on disk: the mic from WAKE_AUDIO_BEFORE s before it to
+# WAKE_AUDIO_AFTER s after (saved once that has passed, from the ring above), as <stem>.wav, with
+# <stem>.json (score, phrase, whether it was ignored, what Benji heard). The oldest go once the
+# folder is over WAKE_AUDIO_MAX_MB (1 GB: about 1600 wakes).
+WAKE_AUDIO = SOCKET.parent / "wake-audio"
+WAKE_AUDIO_BEFORE = 10
+WAKE_AUDIO_AFTER = 10
+WAKE_AUDIO_MAX_BYTES = int(os.getenv("WAKE_AUDIO_MAX_MB", "1024")) * 1024 * 1024
+HEARD_WITHIN = 30  # a transcript this long after a wake is what was said after it
 
 MAX_CONNECTIONS = 8
 SEND_TIMEOUT = 2.0  # a client that takes longer than this to accept data is dropped
@@ -73,6 +86,8 @@ RECORD_GRACE_SECONDS = 1.0
 _recording = None
 _record_peaks = {}
 _record_until = 0.0
+
+_wake_timers = set()  # wake clips waiting for their WAKE_AUDIO_AFTER seconds
 
 _clients = ()  # one deque per subscriber; replaced, never changed, so the audio path needn't lock
 _lock = threading.Lock()  # connection threads only, never the audio path
@@ -187,9 +202,83 @@ def set_thresholds(thresholds):
 def wake_fired(score, phrase=None, threshold=None, source="model"):
     """A wake word fired: phrase, with score against threshold. source: model, or vosk (the
     stand-in for a Benji model that isn't installed; its score is just 1)."""
-    _wakes.append({"t": time.time(), "score": float(score), "ignored": None, "phrase": phrase,
-                   "threshold": None if threshold is None else float(threshold),
-                   "source": source})
+    wake = {"t": time.time(), "score": float(score), "ignored": None, "phrase": phrase,
+            "threshold": None if threshold is None else float(threshold), "source": source}
+    _wakes.append(wake)
+    if _started is not None and WAKE_AUDIO_MAX_BYTES > 0:
+        timer = threading.Timer(WAKE_AUDIO_AFTER, _save_wake_audio, args=(wake,))
+        timer.daemon = True
+        timer.name = "wake-audio"
+        _wake_timers.add(timer)
+        timer.start()
+
+
+@_safe
+def heard(text):
+    """What the voice loop transcribed (empty: nothing intelligible): goes with the latest wake,
+    if it's recent and hasn't got one yet, in its saved clip."""
+    if _wakes and "heard" not in _wakes[-1] and time.time() - _wakes[-1]["t"] <= HEARD_WITHIN:
+        _wakes[-1]["heard"] = text
+
+
+def _save_wake_audio(wake):
+    """In its timer thread: the clip around wake, then the oldest clips over the limit."""
+    try:
+        _wake_timers.discard(threading.current_thread())
+        if _started is None:
+            return
+        keep = int((WAKE_AUDIO_BEFORE + WAKE_AUDIO_AFTER) * SAMPLE_RATE // BLOCK)
+        blocks = _copy(_ring)[-keep:]
+        if not blocks:
+            return
+        samples = np.concatenate(blocks)
+        WAKE_AUDIO.mkdir(parents=True, exist_ok=True, mode=0o700)
+        stem = f"{datetime.fromtimestamp(wake['t']):%Y%m%d-%H%M%S}-{wake['phrase'] or 'wake'}"
+        for n in range(1, 100):
+            name = stem if n == 1 else f"{stem}-{n}"
+            try:
+                fd = os.open(WAKE_AUDIO / f"{name}.wav", os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o600)
+                break
+            except FileExistsError:
+                continue
+        else:
+            return
+        with os.fdopen(fd, "wb") as f, wave.open(f, "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(SAMPLE_RATE)
+            w.writeframes(samples.astype("<i2").tobytes())
+        seconds = len(samples) / SAMPLE_RATE
+        meta = {**wake, "clip_seconds": round(seconds, 2),
+                "wake_at_seconds": round(max(seconds - WAKE_AUDIO_AFTER, 0.0), 2)}
+        fd = os.open(WAKE_AUDIO / f"{name}.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+        prune_wake_audio()
+    except Exception:
+        _complain("wake audio")
+
+
+def prune_wake_audio(limit=None):
+    """Delete the oldest wake clips (each .wav with its .json) till the folder fits limit."""
+    limit = WAKE_AUDIO_MAX_BYTES if limit is None else limit
+    clips = {}
+    for path in WAKE_AUDIO.glob("*"):
+        if path.suffix in (".wav", ".json"):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            entry = clips.setdefault(path.stem, [0.0, 0, []])
+            entry[0] = max(entry[0], st.st_mtime)
+            entry[1] += st.st_size
+            entry[2].append(path)
+    total = sum(entry[1] for entry in clips.values())
+    for _, size, paths in sorted(clips.values(), key=lambda e: e[0]):
+        if total <= limit:
+            break
+        for path in paths:
+            path.unlink(missing_ok=True)
+        total -= size
 
 
 def recording():
@@ -454,6 +543,9 @@ def stop():
     server, _server = _server, None
     if server is not None:
         server.close()
+    for timer in list(_wake_timers):
+        timer.cancel()
+    _wake_timers.clear()
     _alarm_ringing = _started = _before_speaking = _threshold = _whisper = None
     _phrase = _thresholds = _recording = None
     _state, _muted, _score, _record_peaks, _record_until = "idle", False, 0.0, {}, 0.0
