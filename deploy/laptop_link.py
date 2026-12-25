@@ -14,7 +14,9 @@ writes what comes back. They meet in data/laptop-link/:
   sends it; past "expires" it's dropped, so a laptop waking up hours later doesn't open things
   asked for in the meantime.
 - results/<id>.json: the laptop's answer, {"id", "ok", "error"}, which Benji waits for; for a
-  "battery" request also "battery": {"percent", "plugged", "secs_left"} (each may be null).
+  "battery" request also "battery": {"percent", "plugged", "secs_left"} (each may be null); for
+  an "app_update" request (reinstall the Benji app there) also "update": {"installed",
+  "started", "was_running", "seconds", "waited"} (clean_update()).
 
 Standard library only: it's run with the system Python over ssh, without Benji's venv.
 """
@@ -50,6 +52,22 @@ def clean_battery(battery):
     return {"percent": number(battery.get("percent"), 0, 100),
             "plugged": plugged if isinstance(plugged, bool) else None,
             "secs_left": number(battery.get("secs_left"), 0, 7 * 24 * 3600)}
+
+
+def clean_update(update):
+    """A laptop's report on an app_update with only what's expected in it, of the expected types."""
+    def flag(value):
+        return value if isinstance(value, bool) else None
+
+    def seconds(value):
+        return round(float(value), 1) if isinstance(value, (int, float)) \
+            and not isinstance(value, bool) and 0 <= value <= 24 * 3600 else None
+    installed = update.get("installed")
+    return {"installed": installed[:300] if isinstance(installed, str) else None,
+            "started": flag(update.get("started")),
+            "was_running": flag(update.get("was_running")),
+            "seconds": seconds(update.get("seconds")),
+            "waited": seconds(update.get("waited"))}
 
 
 def write_json(path, data):
@@ -98,6 +116,8 @@ class Listener:
                               "error": str(reply.get("error") or "")[:500]}
                     if isinstance(reply.get("battery"), dict):
                         result["battery"] = clean_battery(reply["battery"])
+                    if isinstance(reply.get("update"), dict):
+                        result["update"] = clean_update(reply["update"])
                     write_json(self.paths["results"] / f"{reply['id']}.json", result)
         except (OSError, ValueError):
             pass

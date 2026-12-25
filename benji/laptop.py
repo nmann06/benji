@@ -11,6 +11,10 @@ deploy/laptop_link.py at this end hands it requests from data/laptop-link/ (see 
                                                                      the Start menu
     ask({"kind": "battery"})                                         its battery, read now
                                                                      (battery())
+    ask({"kind": "app_update", ...})                                 reinstall the Benji app
+                                                                     there from its OneDrive
+                                                                     copy and start it again
+                                                                     (app_update())
 
 From a shell on hyde (a Claude Code window, say):
 
@@ -19,8 +23,11 @@ From a shell on hyde (a Claude Code window, say):
     ~/benji/.venv/bin/python -m benji.laptop url https://onq.queensu.ca
     ~/benji/.venv/bin/python -m benji.laptop file ~/OneDrive/353/Lab.docx
     ~/benji/.venv/bin/python -m benji.laptop battery
+    ~/benji/.venv/bin/python -m benji.laptop app_update   ~/OneDrive/Benji/Benji-setup.exe, by
+                                                          default (~/bin/benji-app-laptop runs it)
 """
 
+import hashlib
 import json
 import os
 import time
@@ -34,6 +41,9 @@ ONEDRIVE = Path(os.getenv("ONEDRIVE_LOCAL", "~/OneDrive")).expanduser()
 FRESH = 35      # seconds: a link not rewritten for longer than this has gone
 EXPIRES = 60    # seconds a request waits for the laptop before it's dropped
 WAIT = 12       # seconds to wait for the laptop to say it opened it
+SETUP = Path("Benji") / "Benji-setup.exe"  # in ~/OneDrive: the Windows app's installer (benji-v2)
+SYNC_WAIT = 600     # seconds the laptop waits for OneDrive to bring it the new installer
+UPDATE_WAIT = SYNC_WAIT + 300  # ... and for the whole update, installing included
 
 
 class NotConnected(Exception):
@@ -138,6 +148,62 @@ def ask(request, wait=WAIT, data=None):
     return None
 
 
+def outdated(error):
+    """Whether a laptop's error means its laptop_link.py predates the request's kind (it needs
+    `benji --update` there)."""
+    return (error or "").startswith("don't know how to open")
+
+
+def app_update_request(setup=None, sync_wait=SYNC_WAIT):
+    """The request that has the laptop reinstall the Benji app from its own synced copy of
+    `setup` (a file in ~/OneDrive) once that copy matches this one, byte for byte."""
+    setup = Path(setup or ONEDRIVE / SETUP).expanduser().resolve()
+    relative = setup.relative_to(ONEDRIVE.resolve()).as_posix()  # ValueError: not in OneDrive
+    digest = hashlib.sha256()
+    with open(setup, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return {"kind": "app_update", "onedrive": relative, "name": setup.name,
+            "sha256": digest.hexdigest(), "size": setup.stat().st_size, "sync_wait": sync_wait}
+
+
+def app_update(setup=None, sync_wait=SYNC_WAIT, wait=None, data=None):
+    """Reinstall the Benji app on the laptop (closing it first) and start it again:
+    {"ok": True|False|None, "error", "outdated", "update"}; ok None if the laptop didn't answer
+    within `wait` seconds. "update" is its report ({"installed", "started", "was_running",
+    "seconds", "waited"}) when it sends one. Raises NotConnected if no laptop is connected."""
+    request = app_update_request(setup, sync_wait)
+    answer = ask(request, sync_wait + 300 if wait is None else wait, data)
+    if answer is None:
+        return {"ok": None, "error": "", "outdated": False, "update": None}
+    error = answer.get("error") or ""
+    return {"ok": bool(answer.get("ok")), "error": error, "outdated": outdated(error),
+            "update": answer.get("update") if isinstance(answer.get("update"), dict) else None}
+
+
+def _print_app_update(result):
+    """Say how an app_update went; the exit code: 0 done, 1 failed, 3 the laptop's link is out of
+    date, 4 no answer in time."""
+    update = result.get("update") or {}
+    if result["ok"]:
+        print("updated on the laptop: installed in " + str(update.get("installed") or "?")
+              + (", started" if update.get("started") else ", but it didn't start")
+              + (f" ({update['seconds']:.0f} s" if update.get("seconds") is not None else " (")
+              + (f", {update['waited']:.0f} s of it waiting for OneDrive)" if update.get("waited")
+                 else ")"))
+        return 0 if update.get("started") is not False else 1
+    if result["ok"] is None:
+        print("sent, but the laptop hasn't said how the update went (it may still be waiting "
+              "for OneDrive or installing)")
+        return 4
+    if result["outdated"]:
+        print("the laptop's link is out of date (it doesn't know app updates yet): run  "
+              "benji --update  in PowerShell on the laptop once")
+        return 3
+    print("the laptop couldn't update the app: " + result["error"])
+    return 1
+
+
 def file_request(path):
     """The request for a file on hyde: its place in OneDrive too, if it's there, so the laptop
     opens its own synced copy rather than one copied over."""
@@ -155,11 +221,22 @@ def main(argv=None):
     import sys
     parser = argparse.ArgumentParser(prog="python -m benji.laptop",
                                      description="Open something on the owner's laptop.")
-    parser.add_argument("kind", choices=["app", "url", "file", "vnc", "battery"])
+    parser.add_argument("kind", choices=["app", "url", "file", "vnc", "battery", "app_update"])
     parser.add_argument("target", nargs="*", help="the app's Start menu name, the link or the "
-                        "file (none for vnc: the Mac VM's screen in TigerVNC)")
+                        "file (none for vnc: the Mac VM's screen in TigerVNC; app_update: "
+                        "the installer, ~/OneDrive/Benji/Benji-setup.exe by default)")
     args = parser.parse_args(argv)
     target = " ".join(args.target)
+    if args.kind == "app_update":
+        try:
+            result = app_update(target or None)
+        except NotConnected:
+            print("the laptop isn't connected (asleep, off, off Tailscale, or the link isn't set up)")
+            return 2
+        except (OSError, ValueError) as e:
+            print(f"no installer to send: {e}")
+            return 1
+        return _print_app_update(result)
     if args.kind == "battery":
         try:
             print(battery())
