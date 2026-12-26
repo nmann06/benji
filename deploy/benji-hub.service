@@ -1,0 +1,14 @@
+[Unit]
+Description=Benji Hub (live data and chat for the Benji v2 app, port 8770, tailnet only)
+After=network-online.target tailscaled.service
+
+[Service]
+WorkingDirectory=%h/benji
+ExecStart=%h/benji/.venv/bin/python -m benji.hub
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=%h/.local/bin:%h/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
